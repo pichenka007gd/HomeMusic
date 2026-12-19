@@ -92,7 +92,8 @@ object HubEvents {
             } catch (e: Exception) {
                 if (!running) break
                 HubLog.d(TAG, "Event stream dropped: ${e.message}")
-                HubClient.invalidate()
+                // the address may have changed under us; the session cookie is still good
+                HubClient.forgetAddress()
             }
             if (!running) break
             try {

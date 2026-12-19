@@ -496,7 +496,7 @@ object HubClient {
     /** Every request and its outcome in the log: the phone's network is the usual suspect. */
     private fun trace(request: Request, response: Response, started: Long) {
         val took = if (started == 0L) "" else " in ${SystemClock.elapsedRealtime() - started} ms"
-        val line = "${request.method} ${request.url.encodedPath} -> ${response.code}$took"
+        val line = "${request.method} ${request.url.host}${request.url.encodedPath} -> ${response.code}$took"
         if (response.isSuccessful) HubLog.d(TAG, line) else HubLog.w(TAG, line)
     }
 
@@ -507,7 +507,7 @@ object HubClient {
             trace(request, response, started)
             response
         } catch (e: IOException) {
-            HubLog.w(TAG, "${request.method} ${request.url.encodedPath} failed in ${SystemClock.elapsedRealtime() - started} ms: ${e.message ?: e.javaClass.simpleName}")
+            HubLog.w(TAG, "${request.method} ${request.url.host}${request.url.encodedPath} failed in ${SystemClock.elapsedRealtime() - started} ms: ${e.message ?: e.javaClass.simpleName}")
             throw e
         }
     }
@@ -516,6 +516,7 @@ object HubClient {
     @WorkerThread
     @Throws(IOException::class)
     fun <T> call(build: (base: String) -> Request, handle: (Response) -> T): T {
+        val started = SystemClock.elapsedRealtime()
         try {
             return callOnce(build, handle)
         } catch (e: HubException) {
@@ -523,6 +524,7 @@ object HubClient {
         } catch (e: IOException) {
             // A VPN switch or a handover: pick the address again and repeat a read once, writes stay the caller's.
             HubLog.w(TAG, "network: ${e.message ?: e.javaClass.simpleName}")
+            if (SystemClock.elapsedRealtime() - started > 20_000) throw e  // a second 60-second wait helps nobody
             forgetAddress()
             val read = runCatching { build(baseUrl()).method == "GET" }.getOrDefault(false)
             if (!read) throw e
