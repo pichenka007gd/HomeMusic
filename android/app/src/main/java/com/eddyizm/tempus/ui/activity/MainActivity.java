@@ -625,6 +625,7 @@ public class MainActivity extends BaseActivity {
         if (Preferences.isInUseServerAddressLocal()) {
             mainViewModel.ping().observe(this, subsonicResponse -> {
                 if (subsonicResponse == null) {
+                    HomeMusic.logServerPing(String.valueOf(Preferences.getInUseServerAddress()), false);
                     // onStart and onResume each ping, so two failures arrive for one unreachable
                     // address, and the toggle below would put the second one straight back on it.
                     ConnectionUtil.markPingAnswered();
@@ -648,6 +649,7 @@ public class MainActivity extends BaseActivity {
                     }
                 } else {
                     ConnectionUtil.markPingAnswered();
+                    HomeMusic.logServerPing(String.valueOf(Preferences.getInUseServerAddress()), true);
                     Preferences.setOpenSubsonic(subsonicResponse.getOpenSubsonic() != null && subsonicResponse.getOpenSubsonic());
                     HomeMusic.onServerAnswered(this);
                 }
@@ -662,6 +664,7 @@ public class MainActivity extends BaseActivity {
                 mainViewModel.ping().observe(this, subsonicResponse -> {
                     ConnectionUtil.markPingAnswered();
                     if (subsonicResponse == null) {
+                        HomeMusic.logServerPing(String.valueOf(Preferences.getInUseServerAddress()), false);
                         // A local address answered since, so this failure is stale. It matters
                         // because one of the dialog's buttons clears the session and the queue.
                         if (Preferences.isInUseServerAddressLocal() || outstandingProbe != null) return;
@@ -672,6 +675,7 @@ public class MainActivity extends BaseActivity {
                             dialog.show(getSupportFragmentManager(), null);
                         }
                     } else {
+                        HomeMusic.logServerPing(String.valueOf(Preferences.getInUseServerAddress()), true);
                         Preferences.setOpenSubsonic(subsonicResponse.getOpenSubsonic() != null && subsonicResponse.getOpenSubsonic());
                         HomeMusic.onServerAnswered(this);
                     }

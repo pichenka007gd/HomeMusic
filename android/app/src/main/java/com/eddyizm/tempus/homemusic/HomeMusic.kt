@@ -65,6 +65,13 @@ object HomeMusic {
         }
     }
 
+    /** The Subsonic ping's outcome with the address it went to: the reason a strip says «нет связи». */
+    @JvmStatic
+    fun logServerPing(address: String, ok: Boolean) {
+        val target = address.substringAfter("://").substringBefore("/")
+        if (ok) HubLog.d(TAG, "ping $target -> ok") else HubLog.w(TAG, "ping $target -> no answer")
+    }
+
     @JvmStatic
     fun onServerAnswered(activity: MainActivity) {
         if (!HubConfig.isEnabled()) return
