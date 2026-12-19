@@ -115,6 +115,14 @@ def create_app() -> FastAPI:
     except ImportError:
         pass
 
+    @app.middleware("http")
+    async def log_app_logs(request: Request, call_next):
+        # The phone's log upload is invisible without this: its failures are the reason it is silent.
+        response = await call_next(request)
+        if request.url.path.startswith("/api/app-logs"):
+            log.info("app-logs %s %s -> %s", request.method, request.url.path, response.status_code)
+        return response
+
     @app.exception_handler(Exception)
     async def unhandled(request: Request, exc: Exception):
         log.exception("unhandled error on %s %s", request.method, request.url.path)
