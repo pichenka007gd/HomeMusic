@@ -712,16 +712,26 @@ object HubClient {
     fun mixToday(): HubMixToday =
         call({ Request.Builder().url("$it/api/mixes/today").build() }) { parse(it, HubMixToday::class.java) }
 
-    /** The app log's new lines; the Hub appends them to this user's file. */
+    /** The app log's new lines; the Hub appends them to this user's file. [request]: the admin's ask it answers. */
     @JvmStatic
     @WorkerThread
     @Throws(IOException::class)
-    fun postAppLogs(device: String, version: String, entries: List<Map<String, Any?>>): Int {
-        val body = gson.toJson(mapOf("device" to device, "version" to version, "entries" to entries)).toRequestBody(JSON)
+    fun postAppLogs(device: String, version: String, entries: List<Map<String, Any?>>, request: String? = null): Int {
+        val body = gson.toJson(mapOf("device" to device, "version" to version,
+            "entries" to entries, "request" to request)).toRequestBody(JSON)
         return call({ Request.Builder().url("$it/api/app-logs").post(body).build() }) {
             parse(it, HubLogAck::class.java).accepted
         }
     }
+
+    /** The admin's pending ask for this phone's log, or null. */
+    @JvmStatic
+    @WorkerThread
+    fun logRequest(): String? =
+        call({ Request.Builder().url("$it/api/app-logs/request").build() }) {
+            val obj = JsonParser.parseString(it.body?.string().orEmpty()).asJsonObject
+            if (obj.get("pending")?.asBoolean == true) obj.get("id")?.asString else null
+        }
 
     /** «Не нравится» a track: [mediaId] is a Navidrome song or `hub:<ref>`. */
     @JvmStatic

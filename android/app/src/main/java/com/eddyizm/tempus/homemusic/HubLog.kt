@@ -40,6 +40,8 @@ object HubLog {
     @Volatile private var dir: File? = null
     @Volatile private var prefs: SharedPreferences? = null
     @Volatile private var lastNetwork: String? = null
+    @Volatile private var app: Context? = null
+    @Volatile private var lastUploadAsk = 0L
 
     /** Call once at start: creates the folder, drops week-old files, catches uncaught exceptions. */
     @JvmStatic
@@ -48,6 +50,7 @@ object HubLog {
         synchronized(lock) {
             if (dir != null) return
             val folder = File(context.filesDir, DIR).apply { mkdirs() }
+            app = context.applicationContext
             prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             dir = folder
             prune(folder)
@@ -136,6 +139,19 @@ object HubLog {
             queue.poll()
             queue.offer(line)
         }
+        // An error is worth a send now, not in a day: at most one ask per two minutes.
+        if (level == "W" || level == "E") uploadSoon("$tag: ${msg.take(120)}")
+    }
+
+    /** Asks the worker for an upload soon; the burst of an offline spell becomes one run. */
+    @JvmStatic
+    fun uploadSoon(reason: String) {
+        val context = app ?: return
+        val now = System.currentTimeMillis()
+        if (now - lastUploadAsk < 120_000) return
+        lastUploadAsk = now
+        i(TAG, "upload asked: $reason")
+        HubLogWorker.requestUpload(context)
     }
 
     private fun record(level: String, tag: String, msg: String, tr: Throwable?): String {
@@ -236,6 +252,7 @@ object HubLog {
 
     @JvmStatic
     fun markSent(name: String, end: Long) {
-        prefs?.edit()?.putLong(SENT_PREFIX + name, end)?.apply()
+        // commit: a process killed right after the upload must not resend the same tail tomorrow
+        prefs?.edit()?.putLong(SENT_PREFIX + name, end)?.commit()
     }
 }

@@ -22,6 +22,9 @@ class HubSyncWorker(context: Context, params: WorkerParameters) : Worker(context
         // listening events that could not go yet (offline): again now
         runCatching { HubPlays.flushNow() }.onFailure { HubLog.d(TAG, "Play events: ${it.message}") }
         CatalogFavorites.flushNow()
+        // the admin may have asked for this phone's log while the event stream was not open
+        runCatching { if (HubClient.logRequest() != null) HubLogWorker.requestUpload(applicationContext, immediate = true) }
+            .onFailure { HubLog.d(TAG, "Log request: ${it.message}") }
         return Result.success()
     }
 

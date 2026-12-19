@@ -75,10 +75,16 @@ object HubEvents {
                         when {
                             line.isEmpty() -> event = "message"
                             line.startsWith("event:") -> event = line.substring(6).trim()
-                            line.startsWith("data:") -> if (event == "download" || event == "assistant" || event == "library") {
-                                HubLog.d(TAG, "Event: $event")
-                                if (event == "library") HomeLibrary.libraryChanged()
-                                scheduleCheck()
+                            line.startsWith("data:") -> when (event) {
+                                "download", "assistant", "library" -> {
+                                    HubLog.d(TAG, "Event: $event")
+                                    if (event == "library") HomeLibrary.libraryChanged()
+                                    scheduleCheck()
+                                }
+                                "app-logs" -> {
+                                    HubLog.i(TAG, "Event: app-logs, sending the log now")
+                                    appContext?.let { HubLogWorker.requestUpload(it, immediate = true) }
+                                }
                             }
                         }
                     }

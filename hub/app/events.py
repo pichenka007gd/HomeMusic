@@ -22,6 +22,10 @@ class EventBus:
         if not self._subs[user_id]:
             self._subs.pop(user_id, None)
 
+    def online(self, user_id: int) -> bool:
+        """Whether the user's device holds an open event stream right now."""
+        return bool(self._subs.get(user_id))
+
     def publish(self, user_id: int, event: str, data: dict[str, Any]) -> None:
         msg = json.dumps({"event": event, "data": data}, ensure_ascii=False, default=str)
         for q in list(self._subs.get(user_id, ())):
