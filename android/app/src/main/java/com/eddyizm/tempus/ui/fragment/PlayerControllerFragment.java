@@ -1,5 +1,6 @@
 package com.eddyizm.tempus.ui.fragment;
 
+import com.eddyizm.tempus.homemusic.HubClient;
 import com.eddyizm.tempus.homemusic.HubSmartUi;
 import com.eddyizm.tempus.homemusic.HubTracks;
 import com.eddyizm.tempus.homemusic.PlayerSeekBar;
@@ -357,7 +358,20 @@ public class PlayerControllerFragment extends Fragment {
     }
 
     private void setMetadata(MediaMetadata mediaMetadata) {
-        PlayerSeekBar.setCurve(bind.getRoot(), (mediaMetadata.title != null ? mediaMetadata.title : "") + "|" + (mediaMetadata.artist != null ? mediaMetadata.artist : ""));
+        final android.view.View root = bind.getRoot();
+        PlayerSeekBar.setCurve(root, (mediaMetadata.title != null ? mediaMetadata.title : "") + "|" + (mediaMetadata.artist != null ? mediaMetadata.artist : ""));
+        // the real curve from the Hub replaces the placeholder once it is here
+        Player player = bind.nowPlayingMediaControllerView.getPlayer();
+        String mediaId = player != null && player.getCurrentMediaItem() != null ? player.getCurrentMediaItem().mediaId : null;
+        if (mediaId != null && !mediaId.isEmpty()) {
+            String ref = mediaId.contains(":") ? mediaId : "nd:" + mediaId;
+            com.eddyizm.tempus.homemusic.HomeMusic.io.execute(() -> {
+                java.util.List<Float> peaks = HubClient.waveform(ref);
+                if (peaks != null && !peaks.isEmpty()) {
+                    com.eddyizm.tempus.homemusic.HomeMusic.main.post(() -> PlayerSeekBar.setPeaks(root, peaks, 0L));
+                }
+            });
+        }
         if (bind == null || (com.eddyizm.tempus.lan.LanRemoteSession.isActive() && !renderingRemote)) return;
         String type = mediaMetadata.extras != null ? mediaMetadata.extras.getString("type") : null;
 

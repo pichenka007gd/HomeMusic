@@ -18,10 +18,11 @@ import kotlin.math.exp
 import kotlin.math.sin
 
 /**
- * The player's seek bar as a scrolling waveform. The playhead is a thin bright stick pinned at [HEAD_SHARE] of the
- * width; the wave moves under it, so the sounding position always stands at the stick. Near the stick the wave is
- * full height, far from it it thins out (a gaussian falloff, not a line). While scrubbing or paused the stick turns
- * into a growing dot. Peaks are a stable curve of the track (seeded by its title), not decoded audio.
+ * The player's seek bar as a stretched waveform. The caret sits at the sounding position and travels with the
+ * track; the played part is glued to it and grows to the left, drawn [ZOOM] times wider than the track itself, so
+ * the waves are visible. Ahead of the caret only a faint line. Near the caret the wave is full height, far from it
+ * it thins out. The caret's height follows the peak under it, so it pulses with the music. Paused or dragging, the
+ * caret becomes a growing dot; a drag seeks.
  */
 @UnstableApi
 class WaveTimeBar @JvmOverloads constructor(
@@ -29,16 +30,18 @@ class WaveTimeBar @JvmOverloads constructor(
 ) : View(context, attrs, defStyleAttr), TimeBar {
 
     private companion object {
-        const val HEAD_SHARE = 0.42f
-        const val WAVE_SCREENS = 2.6f
+        const val ZOOM = 6f          // the played part is drawn this many times wider than the whole track
+        const val PAD_DP = 6f
         const val BAR_DP = 2.2f
         const val STEP_DP = 3.4f
         const val HEAD_DP = 3.2f
         const val DOT_DP = 5.5f
+        const val TAPER_SHARE = 0.35f
     }
 
     private val listeners = CopyOnWriteArraySet<TimeBar.OnScrubListener>()
     private val density = resources.displayMetrics.density
+    private val pad = PAD_DP * density
     private val barWidth = BAR_DP * density
     private val step = STEP_DP * density
     private val headWidth = HEAD_DP * density
@@ -46,6 +49,7 @@ class WaveTimeBar @JvmOverloads constructor(
     private val head = RectF()
 
     private val wavePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeCap = Paint.Cap.ROUND }
+    private val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeWidth = density }
     private val headPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.parseColor("#3DDC84")
         setShadowLayer(6f * density, 0f, 0f, Color.parseColor("#803DDC84"))
@@ -54,7 +58,6 @@ class WaveTimeBar @JvmOverloads constructor(
 
     private var durationMs = 0L
     private var positionMs = 0L
-    private var bufferedMs = 0L
     private var positionAt = 0L
     private var playing = false
 
@@ -64,7 +67,8 @@ class WaveTimeBar @JvmOverloads constructor(
     private var dotGrow = 0f
     private var dotAnimator: ValueAnimator? = null
 
-    private var peaks = FloatArray(0)
+    private var peaks = FloatArray(0)        // real peaks of the track, when the Hub has them
+    private var fallback = FloatArray(0)     // a stable curve by the track's name, until then
     private var seed = 0
 
     init {
@@ -72,10 +76,17 @@ class WaveTimeBar @JvmOverloads constructor(
         isFocusable = true
     }
 
-    /** A stable curve for the current track; the same track keeps the same wave across launches. */
+    /** The real curve of the track: [values] are 0..1, [duration] is the track length. */
+    fun setPeaks(values: FloatArray?, duration: Long) {
+        peaks = values ?: FloatArray(0)
+        if (duration > 0) durationMs = duration
+        invalidate()
+    }
+
+    /** A stable curve for the current track when the Hub has no real peaks for it. */
     fun setCurve(text: String?) {
         val next = (text ?: "").hashCode()
-        if (next == seed && peaks.isNotEmpty()) return
+        if (next == seed && fallback.isNotEmpty()) return
         seed = next
         val rnd = java.util.Random((next.toLong() shl 32) xor next.toLong())
         val n = 900
@@ -87,7 +98,7 @@ class WaveTimeBar @JvmOverloads constructor(
             val arc = 0.45f + 0.55f * abs(sin(i * 0.035f + next * 0.001f))
             smooth[i] = (carry * arc).coerceIn(0.12f, 1f)
         }
-        peaks = smooth
+        fallback = smooth
         invalidate()
     }
 
@@ -102,9 +113,7 @@ class WaveTimeBar @JvmOverloads constructor(
         invalidate()
     }
 
-    override fun setBufferedPosition(bufferedPosition: Long) {
-        bufferedMs = bufferedPosition
-    }
+    override fun setBufferedPosition(bufferedPosition: Long) = Unit
 
     override fun setDuration(duration: Long) {
         durationMs = duration.coerceAtLeast(0)
@@ -113,7 +122,6 @@ class WaveTimeBar @JvmOverloads constructor(
 
     override fun getPreferredUpdateDelay(): Long = 250
 
-    /** Keyboard stepping and ad markers are not used on this bar. */
     override fun setKeyTimeIncrement(time: Long) = Unit
 
     override fun setKeyCountIncrement(count: Int) = Unit
@@ -136,42 +144,52 @@ class WaveTimeBar @JvmOverloads constructor(
         return (positionMs + (SystemClock.elapsedRealtime() - positionAt)).coerceAtMost(durationMs)
     }
 
+    private fun peakAt(ms: Long): Float {
+        val source = if (peaks.isNotEmpty()) peaks else fallback
+        if (source.isEmpty() || durationMs <= 0) return 0.5f
+        val index = (ms.toFloat() / durationMs * (source.size - 1)).toInt().coerceIn(0, source.size - 1)
+        return source[index]
+    }
+
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         if (width == 0 || height == 0) return
         val centerY = height / 2f
-        val headX = width * HEAD_SHARE
-        val waveWidth = width * WAVE_SCREENS
+        val span = (width - 2 * pad).coerceAtLeast(1f)
         val progress = if (durationMs > 0) displayMs().toFloat() / durationMs else 0f
-        val radius = width * 0.30f
-        val maxHalf = height * 0.36f
+        val caretX = pad + if (scrubbing) (scrubX - pad).coerceIn(0f, span) else span * progress.coerceIn(0f, 1f)
+        val now = displayMs()
+        val pxPerMs = span / (durationMs.coerceAtLeast(1L)).toFloat() * ZOOM
+        val radius = span * 0.30f
+        val maxHalf = height * 0.38f
 
-        if (peaks.isNotEmpty()) {
-            var x = 0f
-            while (x <= width) {
-                val fraction = progress + (x - headX) / waveWidth
-                if (fraction in 0f..1f) {
-                    val index = (fraction * (peaks.size - 1)).toInt().coerceIn(0, peaks.size - 1)
-                    val dx = x - headX
-                    val taper = 0.10f + 0.90f * exp(-(dx / radius) * (dx / radius))
-                    val half = peaks[index] * taper * maxHalf
-                    val played = fraction <= progress
-                    wavePaint.color = if (played) Color.argb(120, 61, 220, 132) else Color.argb(235, 61, 220, 132)
-                    wavePaint.strokeWidth = barWidth
-                    canvas.drawLine(x, centerY - half, x, centerY + half, wavePaint)
-                }
-                x += step
-            }
+        // ahead of the caret: a faint line, the rest of the track is the Hub's business
+        linePaint.color = Color.argb(60, 61, 220, 132)
+        canvas.drawLine(caretX, centerY, width - pad, centerY, linePaint)
+
+        // the played part, glued to the caret: x grows leftward from it, the track is stretched by ZOOM
+        var x = caretX
+        while (x >= pad) {
+            val backMs = (caretX - x) / pxPerMs
+            val ms = now - backMs.toLong()
+            if (ms < 0) break
+            val dx = caretX - x
+            val taper = TAPER_SHARE + (1f - TAPER_SHARE) * exp(-(dx / radius) * (dx / radius))
+            val half = peakAt(ms) * taper * maxHalf
+            wavePaint.color = Color.argb(230, 61, 220, 132)
+            wavePaint.strokeWidth = barWidth
+            canvas.drawLine(x, centerY - half, x, centerY + half, wavePaint)
+            x -= step
         }
 
+        // the caret: pinned to the sounding position, its height follows the peak under it
         val paused = scrubbing || !playing || durationMs == 0L
         if (paused) {
             val grow = 1f + 0.6f * dotGrow
-            canvas.drawCircle(if (scrubbing) scrubX else headX, centerY, dotRadius * grow, dotPaint)
+            canvas.drawCircle(if (scrubbing) caretX else caretX, centerY, dotRadius * grow, dotPaint)
         } else {
-            val flex = 0.10f * sin(SystemClock.elapsedRealtime() * 0.006f)
-            val half = height * (0.34f + flex)
-            head.set(headX - headWidth / 2f, centerY - half, headX + headWidth / 2f, centerY + half)
+            val half = height * (0.22f + 0.26f * peakAt(now))
+            head.set(caretX - headWidth / 2f, centerY - half, caretX + headWidth / 2f, centerY + half)
             canvas.drawRoundRect(head, headWidth, headWidth, headPaint)
         }
     }
@@ -180,10 +198,8 @@ class WaveTimeBar @JvmOverloads constructor(
 
     private fun msAt(x: Float): Long {
         if (durationMs <= 0) return 0
-        val headX = width * HEAD_SHARE
-        val waveWidth = width * WAVE_SCREENS
-        val progress = (displayMs().toFloat() / durationMs).coerceIn(0f, 1f)
-        val fraction = (progress + (x - headX) / waveWidth).coerceIn(0f, 1f)
+        val span = (width - 2 * pad).coerceAtLeast(1f)
+        val fraction = ((x - pad) / span).coerceIn(0f, 1f)
         return (fraction * durationMs).toLong()
     }
 
@@ -201,7 +217,7 @@ class WaveTimeBar @JvmOverloads constructor(
                 return true
             }
             MotionEvent.ACTION_MOVE -> if (scrubbing) {
-                scrubX = event.x.coerceIn(0f, width.toFloat())
+                scrubX = event.x.coerceIn(pad, width - pad)
                 scrubMs = msAt(scrubX)
                 listeners.forEach { it.onScrubMove(this, scrubMs) }
                 invalidate()
