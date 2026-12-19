@@ -54,6 +54,7 @@ object HomeMusic {
         strip.setText(R.string.homemusic_server_offline)
         strip.visibility = View.VISIBLE
         HubLog.w(TAG, "Hub did not answer; checking again in a moment")
+        HomeNetwork.preferMobile("ping failed")
         // One slow ping (TLS through the public address, a network handover) must not leave the banner up
         // until the next onResume: ask the Hub's health endpoint again and hide it as soon as it answers.
         val token = ++unreachableToken
@@ -90,6 +91,7 @@ object HomeMusic {
     fun onServerAnswered(activity: MainActivity) {
         if (!HubConfig.isEnabled()) return
         unreachableToken++
+        HomeNetwork.preferWifiIfReachable()
         activity.bind?.offlineModeTextView?.let { strip ->
             if (strip.text == activity.getString(R.string.homemusic_server_offline)) {
                 strip.setText(R.string.activity_info_offline_mode)
@@ -108,6 +110,7 @@ object HomeMusic {
     fun onCreate(activity: MainActivity) {
         // the log lives outside the Hub switch: a crash before signing in is worth keeping too
         HubLog.install(activity.applicationContext)
+        HomeNetwork.install(activity.applicationContext)
         if (!HubConfig.isEnabled()) return
         // every tab signed: the icons alone (equalizer, compass) say little
         activity.bind.bottomNavigation.labelVisibilityMode = NavigationBarView.LABEL_VISIBILITY_LABELED

@@ -526,6 +526,7 @@ object HubClient {
         } catch (e: IOException) {
             // A VPN switch or a handover: pick the address again and repeat a read once, writes stay the caller's.
             HubLog.w(TAG, "network: ${e.message ?: e.javaClass.simpleName}")
+            HomeNetwork.preferMobile("Hub request failed")
             if (SystemClock.elapsedRealtime() - started > 20_000) throw e  // a second 60-second wait helps nobody
             forgetAddress()
             val read = runCatching { build(baseUrl()).method == "GET" }.getOrDefault(false)
@@ -727,6 +728,26 @@ object HubClient {
         call({ Request.Builder().url("$it/api/star").post(body).build() }) { }
     }
 
+    /** Null when [base] answers as a Hub; otherwise what is wrong with it, fit for a toast. */
+    @JvmStatic
+    @WorkerThread
+    fun probeHub(base: String): String? {
+        val url = base.trim().trimEnd('/') + "/healthz"
+        val client = http.newBuilder().callTimeout(6, TimeUnit.SECONDS).build()
+        return try {
+            client.newCall(Request.Builder().url(url).build()).execute().use { r ->
+                val text = r.body?.string().orEmpty()
+                when {
+                    !r.isSuccessful -> "Адрес отвечает ${r.code}, но это не Хаб: проверьте адрес и порт (у Хаба обычно 8080)"
+                    !text.contains("\"ok\"") -> "По адресу отвечает не Хаб: похоже, это Navidrome"
+                    else -> null
+                }
+            }
+        } catch (e: Exception) {
+            "Хаб не отвечает: ${e.message ?: e.javaClass.simpleName}"
+        }
+    }
+
     /** The app log's new lines; the Hub appends them to this user's file. [request]: the admin's ask it answers. */
     @JvmStatic
     @WorkerThread
@@ -872,6 +893,7 @@ object HubClient {
         val message = when {
             !detail.isNullOrBlank() -> detail
             r.code == 401 -> "Хаб не принял логин и пароль Navidrome"
+            r.code == 404 -> "Хаб ответил 404: проверьте адрес — похоже, это Navidrome, а не Хаб"
             r.code == 413 -> "Файл слишком большой"
             else -> "Ошибка Хаба (HTTP ${r.code})"
         }

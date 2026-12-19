@@ -237,10 +237,22 @@ object HubSettings {
             edit.setSelection(edit.text.length)
         }
         pref.summaryProvider = Preference.SummaryProvider<EditTextPreference> { effective() }
-        pref.setOnPreferenceChangeListener { _, _ ->
+        pref.setOnPreferenceChangeListener { _, newValue ->
             // The address is picked again (home or public) and the Hub tab reloads on next open.
             HubClient.invalidate()
             HubWebHolder.loadedBase = null
+            val entered = HubConfig.normalize(newValue as? String ?: "")
+            val context = pref.context.applicationContext
+            if (entered.isNullOrBlank()) {
+                Toast.makeText(context, R.string.homemusic_settings_address_empty, Toast.LENGTH_LONG).show()
+            } else {
+                // A wrong host answers 404 for every /api call and looks like «ничего не происходит»:
+                // say it right away instead of leaving the user guessing.
+                HomeMusic.io.execute {
+                    val problem = HubClient.probeHub(entered)
+                    if (problem != null) HomeMusic.main.post { Toast.makeText(context, problem, Toast.LENGTH_LONG).show() }
+                }
+            }
             true
         }
     }
