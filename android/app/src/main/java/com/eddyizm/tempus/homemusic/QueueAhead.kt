@@ -2,7 +2,6 @@ package com.eddyizm.tempus.homemusic
 
 import android.os.Handler
 import android.os.Looper
-import android.util.Log
 import androidx.lifecycle.LiveData
 import androidx.lifecycle.MutableLiveData
 import androidx.media3.common.C
@@ -104,7 +103,7 @@ object QueueAhead {
             main.postDelayed(retry, RETRY_MS)
             return
         }
-        Log.d(TAG, "$left track(s) ahead: continuous play from ${seed.mediaId}")
+        HubLog.d(TAG, "$left track(s) ahead: continuous play from ${seed.mediaId}")
         MediaManager.continuousPlay(seed, target)
     }
 

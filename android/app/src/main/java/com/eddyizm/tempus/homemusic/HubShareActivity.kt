@@ -5,7 +5,6 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Parcelable
-import android.util.Log
 import android.view.View
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
@@ -88,7 +87,7 @@ class HubShareActivity : AppCompatActivity() {
                             HubClient.uploadAudio(contentResolver, uri)
                             uploaded++
                         } catch (e: IOException) {
-                            Log.w(TAG, "Upload failed for $uri", e)
+                            HubLog.w(TAG, "Upload failed for $uri", e)
                             errors.add(e.message ?: e.javaClass.simpleName)
                         }
                     }
@@ -117,7 +116,7 @@ class HubShareActivity : AppCompatActivity() {
                 val message = (listOfNotNull(toast) + errors.map { getString(R.string.homemusic_share_partial_error, it) }).joinToString("\n")
                 HomeMusic.main.post { openHub(route!!, message.ifBlank { null }) }
             } catch (e: Exception) {
-                Log.w(TAG, "Share failed", e)
+                HubLog.w(TAG, "Share failed", e)
                 HomeMusic.main.post { fail(e.message ?: getString(R.string.homemusic_share_failed)) }
             }
         }

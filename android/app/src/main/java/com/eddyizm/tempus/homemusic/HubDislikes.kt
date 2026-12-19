@@ -2,7 +2,6 @@ package com.eddyizm.tempus.homemusic
 
 import android.content.Context
 import android.content.ContextWrapper
-import android.util.Log
 import android.util.TypedValue
 import android.view.View
 import android.widget.ImageButton
@@ -110,7 +109,7 @@ object HubDislikes {
                 HubClient.dislike(id, song.artist, song.title, context, HubPlays.client)
                 HubWave.onDisliked(id)
             } catch (e: Exception) {
-                Log.w(TAG, "dislike $id: ${e.message}")
+                HubLog.w(TAG, "dislike $id: ${e.message}")
                 queued = true
                 HubPlays.record(PlayEvent.of(PlayEvent.DISLIKE, id, HubPlays.client, System.currentTimeMillis(), context = context))
             }
@@ -125,7 +124,7 @@ object HubDislikes {
                     else try {
                         HubClient.undislike(id, HubPlays.client)
                     } catch (e: Exception) {
-                        Log.w(TAG, "undislike $id: ${e.message}")
+                        HubLog.w(TAG, "undislike $id: ${e.message}")
                         undislikeLater(id)
                     }
                 }

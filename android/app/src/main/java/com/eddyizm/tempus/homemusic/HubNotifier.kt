@@ -9,7 +9,6 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
-import android.util.Log
 import androidx.annotation.WorkerThread
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
@@ -72,7 +71,7 @@ object HubNotifier {
         val tasks = try {
             HubClient.assistantTasks()
         } catch (e: Exception) {
-            Log.w(TAG, "Assistant tasks unavailable", e)
+            HubLog.w(TAG, "Assistant tasks unavailable", e)
             emptyList()
         }
         process(context.applicationContext, items, tasks)
@@ -86,7 +85,7 @@ object HubNotifier {
                 save(context, state)
             }
         }
-        Log.d(TAG, "Checked ${items.size} downloads, ${tasks.size} tasks: ${plan.tasks.size} to notify, newly done: ${plan.newlyDone}")
+        HubLog.d(TAG, "Checked ${items.size} downloads, ${tasks.size} tasks: ${plan.tasks.size} to notify, newly done: ${plan.newlyDone}")
         plan.tasks.forEach { notifyTask(context, it) }
         if (plan.newlyDone) requestKeptSync(context)
     }
@@ -148,7 +147,7 @@ object HubNotifier {
             PlaylistRepository.resetKeptSync()
             PlaylistRepository().syncKeptPlaylists(context)
         } catch (e: Exception) {
-            Log.w(TAG, "Keep-synced playlists sync failed", e)
+            HubLog.w(TAG, "Keep-synced playlists sync failed", e)
         }
     }
 
@@ -195,7 +194,7 @@ object HubNotifier {
         try {
             NotificationManagerCompat.from(context).notify(id, notification)
         } catch (e: SecurityException) {
-            Log.w(TAG, "Notification not allowed", e)
+            HubLog.w(TAG, "Notification not allowed", e)
         }
     }
 

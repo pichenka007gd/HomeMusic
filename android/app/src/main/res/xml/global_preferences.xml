@@ -47,6 +47,12 @@
             android:title="@string/homemusic_settings_smart_shuffle"
             android:summary="@string/homemusic_settings_smart_shuffle_summary" />
 
+        <SwitchPreference
+            android:key="homemusic_send_logs"
+            android:defaultValue="true"
+            android:title="@string/homemusic_settings_send_logs"
+            android:summary="@string/homemusic_settings_send_logs_summary" />
+
         <Preference
             android:key="homemusic_traffic_stats"
             android:title="@string/homemusic_settings_traffic" />

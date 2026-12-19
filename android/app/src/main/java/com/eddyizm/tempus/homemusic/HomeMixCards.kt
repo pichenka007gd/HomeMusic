@@ -1,7 +1,6 @@
 package com.eddyizm.tempus.homemusic
 
 import android.os.Bundle
-import android.util.Log
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -42,7 +41,7 @@ object HomeMixCards {
     fun refresh(fragment: Fragment, root: View?) {
         root ?: return
         HomeMusic.io.execute {
-            val today = runCatching { HubClient.mixToday() }.onFailure { Log.w(TAG, "mix: ${it.message}") }.getOrNull()
+            val today = runCatching { HubClient.mixToday() }.onFailure { HubLog.w(TAG, "mix: ${it.message}") }.getOrNull()
             HomeMusic.main.post {
                 if (fragment.view == null || today == null) return@post
                 root.tag = today
@@ -98,7 +97,7 @@ object HomeMixCards {
                 val playlist = Playlist(found.id, found.name ?: mix.title, found.duration, found.coverArtId).apply { songCount = found.songCount }
                 val bundle = Bundle().apply { putParcelable(Constants.PLAYLIST_OBJECT, playlist) }
                 runCatching { activity.navController.navigate(R.id.action_homeFragment_to_playlistPageFragment, bundle) }
-                    .onFailure { Log.w(TAG, "open the mix", it) }
+                    .onFailure { HubLog.w(TAG, "open the mix", it) }
             }
         }
     }

@@ -1,7 +1,6 @@
 package com.eddyizm.tempus.homemusic
 
 import android.content.Context
-import android.util.Log
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.offline.Download as MediaDownload
 import androidx.work.Constraints
@@ -125,7 +124,7 @@ class MixOfflineWorker(context: Context, params: WorkerParameters) : Worker(cont
             // the periodic job and the run at the app start may meet: one at a time, the second finds nothing left
             synchronized(LOCK) { run() }
         } catch (e: Exception) {
-            Log.d(TAG, "mix download: ${e.message}")
+            HubLog.d(TAG, "mix download: ${e.message}")
             Result.retry()
         }
     }
@@ -146,7 +145,7 @@ class MixOfflineWorker(context: Context, params: WorkerParameters) : Worker(cont
         val ids = songs.map { it.id }
         val onPhone = (ids + state.owned).filter { tracker.isDownloaded(it) }.toSet()
         val plan = MixOffline.plan(state, mix.id, ids, onPhone, liked)
-        Log.i(TAG, "mix ${mix.id}: download ${plan.download.size}, remove ${plan.remove.size}, kept ${plan.next.owned.size}")
+        HubLog.i(TAG, "mix ${mix.id}: download ${plan.download.size}, remove ${plan.remove.size}, kept ${plan.next.owned.size}")
 
         removeAll(tracker, plan.remove)
         var current = plan.next
@@ -159,7 +158,7 @@ class MixOfflineWorker(context: Context, params: WorkerParameters) : Worker(cont
             if (isStopped || HomeTraffic.isMetered()) return Result.retry()
             if (tracker.isRequested(id)) continue
             if (!MixOffline.fits(dir.usableSpace, song.size ?: 0L)) {
-                Log.i(TAG, "mix: no room left")
+                HubLog.i(TAG, "mix: no room left")
                 return Result.success()
             }
             current = current.copy(owned = current.owned + id, tried = current.tried + id)

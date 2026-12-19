@@ -1,7 +1,6 @@
 package com.eddyizm.tempus.homemusic
 
 import android.content.Context
-import android.util.Log
 import android.widget.Toast
 import androidx.lifecycle.LiveData
 import androidx.lifecycle.MutableLiveData
@@ -222,7 +221,7 @@ object HubSmart {
             HomeMusic.main.post {
                 result.onSuccess { (out, prepared) -> playWhenReady(app, listContext, hubIds, out, prepared, waitFor, 0) }
                     .onFailure { e ->
-                        Log.w(TAG, "start", e)
+                        HubLog.w(TAG, "start", e)
                         starting = false
                         unavailable(app, e)
                         bump()
@@ -284,7 +283,7 @@ object HubSmart {
         // what follows the playing song goes, what the Hub ordered comes in after it; what played before stays
         if (at + 1 < items.size) MediaManager.removeRange(queue, at + 1, items.size)
         MediaManager.insertAt(queue, at + 1, children, mediaItems)
-        Log.i(TAG, "start ${smart.id}: ${children.size} entries after the playing one, ${recIds.size} recommendations (was ${ahead.size})")
+        HubLog.i(TAG, "start ${smart.id}: ${children.size} entries after the playing one, ${recIds.size} recommendations (was ${ahead.size})")
     }
 
     /** The smart shuffle is over: the own songs ahead go back to the list's order, the recommendations leave the queue. */
@@ -415,7 +414,7 @@ object HubSmart {
                 end()
                 return
             }
-            Log.w(TAG, "next ${smart.id}: ${e.message}")
+            HubLog.w(TAG, "next ${smart.id}: ${e.message}")
             if (e !is HubException) HubClient.invalidate()
             smart.failures++
             if (smart.again) WaveRetry.afterFailure(smart.failures)?.let(::schedule)
@@ -437,7 +436,7 @@ object HubSmart {
             val p = byId[rec.queueId] ?: continue
             MediaManager.insertAt(queue, index, listOf(p.child), listOf(p.item))
         }
-        Log.i(TAG, "next ${smart.id}: ${inserts.map { it.second.ref }} after ${inserts.map { it.second.after }}")
+        HubLog.i(TAG, "next ${smart.id}: ${inserts.map { it.second.ref }} after ${inserts.map { it.second.after }}")
     }
 
     /** One launch for the whole list: the recommendations belong to it. */
@@ -482,7 +481,7 @@ object HubSmart {
                     }
                     Toast.makeText(app, text, Toast.LENGTH_SHORT).show()
                 }.onFailure { e ->
-                    Log.w(TAG, "add", e)
+                    HubLog.w(TAG, "add", e)
                     Toast.makeText(app, (e as? HubException)?.message ?: app.getString(R.string.homemusic_smart_failed), Toast.LENGTH_LONG).show()
                 }
             }
@@ -501,7 +500,7 @@ object HubSmart {
             HomeMusic.main.post {
                 result.onSuccess { Toast.makeText(app, R.string.homemusic_smart_hidden, Toast.LENGTH_SHORT).show() }
                     .onFailure { e ->
-                        Log.w(TAG, "hide", e)
+                        HubLog.w(TAG, "hide", e)
                         Toast.makeText(app, (e as? HubException)?.message ?: app.getString(R.string.homemusic_smart_failed), Toast.LENGTH_LONG).show()
                     }
             }

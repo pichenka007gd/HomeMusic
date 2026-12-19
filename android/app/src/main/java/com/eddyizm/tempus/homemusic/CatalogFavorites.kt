@@ -1,7 +1,6 @@
 package com.eddyizm.tempus.homemusic
 
 import android.content.Context
-import android.util.Log
 import android.widget.Toast
 import com.eddyizm.tempus.App
 import com.eddyizm.tempus.R
@@ -99,7 +98,7 @@ internal object CatalogFavorites {
         restore(account)
         val cmd = CatalogCommand(account, user, ref, starred, before, UUID.randomUUID().toString(),
             PlayEvent.iso(System.currentTimeMillis()), HubPlays.client, HubPlays.contextOf(HubTracks.ID_PREFIX + ref))
-        try { queue.add(cmd) } catch (e: IOException) { Log.w("CatalogFavorites", "save", e); return false }
+        try { queue.add(cmd) } catch (e: IOException) { HubLog.w("CatalogFavorites", "save", e); return false }
         decisions[cmd.eventId] = CatalogFavoriteDecision(HubTracks.ID_PREFIX + ref, before, starred,
             cmd.eventId, cmd.timestamp)
         schedule(0)

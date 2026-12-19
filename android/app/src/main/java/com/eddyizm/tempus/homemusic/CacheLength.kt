@@ -1,7 +1,6 @@
 package com.eddyizm.tempus.homemusic
 
 import android.net.Uri
-import android.util.Log
 import androidx.media3.common.C
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
@@ -63,7 +62,7 @@ object CacheLength {
                     })
                 }
             } catch (e: Cache.CacheException) {
-                Log.w(TAG, "length of $key not stored: $e")
+                HubLog.w(TAG, "length of $key not stored: $e")
             }
         }
 

@@ -5,7 +5,6 @@ import android.content.Intent
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
-import android.util.Log
 import android.view.View
 import android.webkit.CookieManager
 import androidx.media3.common.util.UnstableApi
@@ -54,6 +53,7 @@ object HomeMusic {
         val strip = activity.bind?.offlineModeTextView ?: return
         strip.setText(R.string.homemusic_server_offline)
         strip.visibility = View.VISIBLE
+        HubLog.w(TAG, "Hub did not answer; checking again in a moment")
         // One slow ping (TLS through the public address, a network handover) must not leave the banner up
         // until the next onResume: ask the Hub's health endpoint again and hide it as soon as it answers.
         val token = ++unreachableToken
@@ -85,11 +85,14 @@ object HomeMusic {
 
     @JvmStatic
     fun onCreate(activity: MainActivity) {
+        // the log lives outside the Hub switch: a crash before signing in is worth keeping too
+        HubLog.install(activity.applicationContext)
         if (!HubConfig.isEnabled()) return
         // every tab signed: the icons alone (equalizer, compass) say little
         activity.bind.bottomNavigation.labelVisibilityMode = NavigationBarView.LABEL_VISIBILITY_LABELED
         HubNotifier.ensureChannel(activity)
         HubSyncWorker.schedule(activity.applicationContext)
+        HubLogWorker.schedule(activity.applicationContext)
         MixOffline.schedule(activity.applicationContext)
         HubPlays.init()
     }
@@ -145,7 +148,7 @@ object HomeMusic {
             CookieManager.getInstance().removeAllCookies(null)
             CookieManager.getInstance().flush()
         } catch (t: Throwable) {
-            Log.w(TAG, "Cannot clear Hub cookies", t)
+            HubLog.w(TAG, "Cannot clear Hub cookies", t)
         }
     }
 }

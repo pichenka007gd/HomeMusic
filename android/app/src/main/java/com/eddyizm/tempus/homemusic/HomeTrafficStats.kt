@@ -6,7 +6,6 @@ import android.net.ConnectivityManager
 import android.net.Uri
 import android.os.Process
 import android.os.SystemClock
-import android.util.Log
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
@@ -57,7 +56,7 @@ object HomeTrafficStats {
         }
 
         override fun onTransferEnd(source: DataSource, dataSpec: DataSpec, isNetwork: Boolean) {
-            if (isNetwork) Log.d(TAG, "end ${label(dataSpec.uri)} at ${dataSpec.position}")
+            if (isNetwork) HubLog.d(TAG, "end ${label(dataSpec.uri)} at ${dataSpec.position}")
         }
     }
 
@@ -87,7 +86,7 @@ object HomeTrafficStats {
         val old = dayKey(System.currentTimeMillis() - KEEP_DAYS * 86_400_000L)
         prefs.all.keys.filter { it.substringBefore(':') < old }.forEach { edit.remove(it) }
         edit.apply()
-        Log.d(TAG, "metered: play +$play, preload +$preload ($day)")
+        HubLog.d(TAG, "metered: play +$play, preload +$preload ($day)")
     }
 
     /** Bytes of [kind] over the last [days] days, today included. */
@@ -114,7 +113,7 @@ object HomeTrafficStats {
         }
         stats.close()
         total
-    }.onFailure { Log.d(TAG, "system statistics: $it") }.getOrNull()
+    }.onFailure { HubLog.d(TAG, "system statistics: $it") }.getOrNull()
 
     private fun dayKey(at: Long) = SimpleDateFormat("yyyyMMdd", Locale.US).format(Date(at))
 

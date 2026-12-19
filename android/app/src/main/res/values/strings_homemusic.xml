@@ -27,6 +27,8 @@
     <string name="homemusic_settings_mix_offline_summary">Песни сегодняшнего микса скачиваются в «Скачанное», когда телефон на зарядке и в безлимитном Wi-Fi; при смене микса прошлые убираются (кроме понравившихся и скачанных вами). Микс играет без мобильного трафика</string>
     <string name="homemusic_settings_smart_shuffle">Умное перемешивание в режимах</string>
     <string name="homemusic_settings_smart_shuffle_summary">Кнопка перемешивания в плейлисте и «Понравившихся» проходит три режима: порядок, перемешивание, умное — с рекомендациями между вашими песнями. Выключено — только первые два</string>
+    <string name="homemusic_settings_send_logs">Отправлять логи на сервер</string>
+    <string name="homemusic_settings_send_logs_summary">Ошибки и события приложения хранятся на телефоне неделю и раз в день уходят на Хаб по Wi-Fi, чтобы разбирать сбои. Можно выключить — тогда лог остаётся только на телефоне</string>
     <string name="homemusic_smart_label_playlist">Рекомендация на основе «%1$s»</string>
     <string name="homemusic_smart_label_playlist_unnamed">Рекомендация на основе плейлиста</string>
     <string name="homemusic_smart_label_liked">Рекомендация на основе любимых песен</string>

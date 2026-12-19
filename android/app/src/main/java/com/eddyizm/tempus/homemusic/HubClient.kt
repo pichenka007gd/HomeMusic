@@ -4,7 +4,6 @@ import android.content.ContentResolver
 import android.net.Uri
 import android.os.SystemClock
 import android.provider.OpenableColumns
-import android.util.Log
 import android.webkit.CookieManager
 import android.webkit.MimeTypeMap
 import androidx.annotation.WorkerThread
@@ -96,6 +95,10 @@ class HubPlayEventsResult {
     var rejected: List<Map<String, Any?>>? = null
 }
 
+class HubLogAck {
+    var accepted: Int = 0
+}
+
 /** `MixTodayOut` (what the app shows of it). */
 class HubMixToday {
     var mix: HubMix? = null
@@ -131,6 +134,19 @@ class HubAppRelease {
     var sha256: String? = null
     var full: HubUpdateFile? = null
     var patches: List<HubUpdatePatch>? = null
+}
+
+/** `GET /repos/.../releases/latest` of the public GitHub repo. */
+class HubGitHubRelease {
+    @SerializedName("tag_name") var tagName: String? = null
+    var body: String? = null
+    var assets: List<HubGitHubAsset>? = null
+}
+
+class HubGitHubAsset {
+    var name: String? = null
+    var size: Long = 0
+    @SerializedName("browser_download_url") var url: String? = null
 }
 
 open class HubUpdateFile {
@@ -321,6 +337,7 @@ object HubClient {
         } catch (e: IOException) {
             // The home address may have just gone away: pick again once.
             invalidate()
+            HubLog.w(TAG, "network: ${e.message ?: e.javaClass.simpleName}")
             throw HubException("Хаб недоступен: ${e.message ?: e.javaClass.simpleName}")
         }
         if (HubConfig.loginTarget(base) != target) throw HubException("Выбран другой сервер или аккаунт", 401)
@@ -441,6 +458,7 @@ object HubClient {
             throw e
         } catch (e: IOException) {
             invalidate()
+            HubLog.w(TAG, "network: ${e.message ?: e.javaClass.simpleName}")
             throw HubException("Хаб недоступен: ${e.message ?: e.javaClass.simpleName}")
         }
     }
@@ -449,6 +467,19 @@ object HubClient {
     @WorkerThread
     @Throws(IOException::class)
     fun <T> call(build: (base: String) -> Request, handle: (Response) -> T): T {
+        try {
+            return callOnce(build, handle)
+        } catch (e: HubException) {
+            throw e
+        } catch (e: IOException) {
+            HubLog.w(TAG, "network: ${e.message ?: e.javaClass.simpleName}")
+            throw e
+        }
+    }
+
+    @WorkerThread
+    @Throws(IOException::class)
+    private fun <T> callOnce(build: (base: String) -> Request, handle: (Response) -> T): T {
         accountSession.get()?.let { session ->
             val request = build(session.base).newBuilder().header("Cookie", session.cookie).build()
             return fixedCookieHttp.newCall(request).execute().use { if (!it.isSuccessful) throw error(it); handle(it) }
@@ -627,6 +658,17 @@ object HubClient {
     fun mixToday(): HubMixToday =
         call({ Request.Builder().url("$it/api/mixes/today").build() }) { parse(it, HubMixToday::class.java) }
 
+    /** The app log's new lines; the Hub appends them to this user's file. */
+    @JvmStatic
+    @WorkerThread
+    @Throws(IOException::class)
+    fun postAppLogs(device: String, version: String, entries: List<Map<String, Any?>>): Int {
+        val body = gson.toJson(mapOf("device" to device, "version" to version, "entries" to entries)).toRequestBody(JSON)
+        return call({ Request.Builder().url("$it/api/app-logs").post(body).build() }) {
+            parse(it, HubLogAck::class.java).accepted
+        }
+    }
+
     /** «Не нравится» a track: [mediaId] is a Navidrome song or `hub:<ref>`. */
     @JvmStatic
     @WorkerThread
@@ -679,16 +721,19 @@ object HubClient {
         if (e.code == 404) null else throw e
     }
 
-    /** Null when the Hub has no app build published (404). */
+    /** The newest release of the app's own public GitHub repo; no session needed. */
     @JvmStatic
     @WorkerThread
     @Throws(IOException::class)
-    fun latestRelease(): HubAppRelease? {
-        val base = baseUrl()
-        fixedCookieHttp.newBuilder().followRedirects(false).followSslRedirects(false).build().newCall(Request.Builder().url("$base/app/latest.json").build()).execute().use { r ->
+    fun githubRelease(): HubGitHubRelease? {
+        val request = Request.Builder()
+            .url("https://api.github.com/repos/pichenka007gd/HomeMusic/releases/latest")
+            .header("Accept", "application/vnd.github+json")
+            .build()
+        http.newCall(request).execute().use { r ->
             if (r.code == 404) return null
             if (!r.isSuccessful) throw error(r)
-            return parse(r, HubAppRelease::class.java)
+            return parse(r, HubGitHubRelease::class.java)
         }
     }
 
@@ -720,6 +765,7 @@ object HubClient {
             r.code == 413 -> "Файл слишком большой"
             else -> "Ошибка Хаба (HTTP ${r.code})"
         }
+        HubLog.w(TAG, "${r.request.url.encodedPath} answered ${r.code}: $message")
         return HubException(message, r.code)
     }
 
@@ -728,7 +774,7 @@ object HubClient {
         try {
             CookieManager.getInstance().flush()
         } catch (t: Throwable) {
-            Log.w(TAG, "Cookie flush failed", t)
+            HubLog.w(TAG, "Cookie flush failed", t)
         }
     }
 
@@ -739,7 +785,7 @@ object HubClient {
         private fun manager(): CookieManager? = try {
             CookieManager.getInstance()
         } catch (t: Throwable) {
-            Log.w(TAG, "WebView cookie store unavailable", t)
+            HubLog.w(TAG, "WebView cookie store unavailable", t)
             null
         }
 
@@ -783,7 +829,7 @@ data class SharedFile(val name: String, val mime: String, val size: Long) {
                     }
                 }
             } catch (e: Exception) {
-                Log.w("SharedFile", "Cannot query $uri", e)
+                HubLog.w("SharedFile", "Cannot query $uri", e)
             }
             if (name.isNullOrBlank()) name = uri.lastPathSegment?.substringAfterLast('/')
             val mime = resolver.getType(uri) ?: MimeTypeMap.getSingleton()

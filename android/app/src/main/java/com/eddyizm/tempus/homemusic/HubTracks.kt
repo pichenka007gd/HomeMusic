@@ -2,7 +2,6 @@ package com.eddyizm.tempus.homemusic
 
 import android.content.Context
 import android.net.Uri
-import android.util.Log
 import android.view.View
 import android.webkit.CookieManager
 import android.widget.CompoundButton
@@ -142,7 +141,7 @@ object HubTracks {
                     // The page marks the row «качается» (and ♥) as if the tap had been there.
                     HubWebHolder.dispatchEvent(DOWNLOAD_EVENT, mapOf("ref" to ref, "star" to false))
                 }.onFailure { e ->
-                    Log.w(TAG, "download $ref", e)
+                    HubLog.w(TAG, "download $ref", e)
                     Toast.makeText(app, app.getString(R.string.homemusic_hub_action_failed, e.message ?: ""), Toast.LENGTH_LONG).show()
                 }
             }
@@ -221,7 +220,7 @@ object HubTracks {
         val economy = HomeTraffic.economy()
         val cached = economy && originalCached(fullKey)
         val light = HubLight.useLight(economy, true, cached)
-        Log.d(TAG, "variant of ${uri.lastPathSegment}: economy=$economy originalCached=$cached -> light=$light")
+        HubLog.d(TAG, "variant of ${uri.lastPathSegment}: economy=$economy originalCached=$cached -> light=$light")
         return HubLight.key(fullKey, light)
     }
 
@@ -252,9 +251,9 @@ object HubTracks {
         badKeys.remove(key)
         try {
             DownloadUtil.getStreamingCacheForPreload(App.getContext()).removeResource(key)
-            Log.d(TAG, "dropped the original stored as a light stream: $key")
+            HubLog.d(TAG, "dropped the original stored as a light stream: $key")
         } catch (e: Exception) {
-            Log.w(TAG, "could not drop $key", e)
+            HubLog.w(TAG, "could not drop $key", e)
         }
     }
 
@@ -278,7 +277,7 @@ object HubTracks {
         override fun open(dataSpec: DataSpec): Long {
             // The cache key says which variant the cache entry is (`variantKey`); with no cache, the network decides.
             val light = HubLight.asked(dataSpec.key, dataSpec.uri.toString(), HomeTraffic.economy())
-            Log.d(TAG, "open ${dataSpec.uri.lastPathSegment} key=${dataSpec.key} light=$light at ${dataSpec.position}")
+            HubLog.d(TAG, "open ${dataSpec.uri.lastPathSegment} key=${dataSpec.key} light=$light at ${dataSpec.position}")
             val catalog = dataSpec.uri.scheme == SCHEME
             val libraryId = if (!catalog && light) HubLight.libraryId(dataSpec.uri.toString()) else null
             if (!catalog && libraryId == null) {
@@ -314,7 +313,7 @@ object HubTracks {
                 // The Hub does not give a song Navidrome has: Navidrome's own file (kept in the cache under the key
                 // of the light variant for now, `markBad` drops it after).
                 if (libraryId == null) { hub.close(); current = null; throw e }
-                Log.w(TAG, "the Hub does not give $ref, Navidrome does: $e")
+                HubLog.w(TAG, "the Hub does not give $ref, Navidrome does: $e")
                 hub.close()
                 current = other
                 markBad(dataSpec)

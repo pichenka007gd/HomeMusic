@@ -1,7 +1,6 @@
 package com.eddyizm.tempus.homemusic
 
 import android.content.Context
-import android.util.Log
 import androidx.work.Constraints
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.NetworkType
@@ -18,10 +17,10 @@ class HubSyncWorker(context: Context, params: WorkerParameters) : Worker(context
             HubNotifier.check(applicationContext)
         } catch (e: Exception) {
             // Offline or Hub down: the next period tries again.
-            Log.d(TAG, "Hub check failed: ${e.message}")
+            HubLog.d(TAG, "Hub check failed: ${e.message}")
         }
         // listening events that could not go yet (offline): again now
-        runCatching { HubPlays.flushNow() }.onFailure { Log.d(TAG, "Play events: ${it.message}") }
+        runCatching { HubPlays.flushNow() }.onFailure { HubLog.d(TAG, "Play events: ${it.message}") }
         CatalogFavorites.flushNow()
         return Result.success()
     }

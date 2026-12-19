@@ -1,6 +1,5 @@
 package com.eddyizm.tempus.homemusic
 
-import android.util.Log
 import android.widget.Toast
 import androidx.media3.common.util.UnstableApi
 import com.eddyizm.tempus.App
@@ -74,7 +73,7 @@ object HubPlayer {
             } else {
                 fetcher.submit(Callable {
                     runCatching { browsing.getSong(id).execute().body()?.subsonicResponse?.song }
-                        .onFailure { Log.w(TAG, "getSong($id)", it) }
+                        .onFailure { HubLog.w(TAG, "getSong($id)", it) }
                         .getOrNull()
                 })
             }

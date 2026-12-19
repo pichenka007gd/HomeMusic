@@ -2,7 +2,6 @@ package com.eddyizm.tempus.homemusic
 
 import android.os.SystemClock
 import android.os.Handler
-import android.util.Log
 import androidx.annotation.WorkerThread
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -88,7 +87,7 @@ object HubPlays {
                 FavoriteRegistry.snapshot(snapshot.states(), session)
                 lastFavoritesAt = now
                 lastFavoritesSession = session
-            }.onFailure { Log.d(TAG, "favorite snapshot unavailable: ${it.javaClass.simpleName}") }
+            }.onFailure { HubLog.d(TAG, "favorite snapshot unavailable: ${it.javaClass.simpleName}") }
         }
     }
 
@@ -108,7 +107,7 @@ object HubPlays {
     private fun persistPending() {
         persistRetry?.cancel(false)
         if (!durableWriter.drain()) {
-            Log.e(TAG, "Could not persist listening event; retrying")
+            HubLog.e(TAG, "Could not persist listening event; retrying")
             persistRetry = worker.schedule({ persistPending() }, 30, TimeUnit.SECONDS)
         } else {
             persistRetry = null
@@ -149,7 +148,7 @@ object HubPlays {
             try {
                 val old = HubClient.gson.fromJson(file.readText(), PlayEvent::class.java)
                 if (old.playbackId != null && old.deviceId != null && old.listenedMs != null) recoveries += file to old
-            } catch (e: Exception) { Log.w(TAG, "read listening checkpoint", e) }
+            } catch (e: Exception) { HubLog.w(TAG, "read listening checkpoint", e) }
         }
     }
 
@@ -199,7 +198,7 @@ object HubPlays {
         val delay = try {
             sender.flush()
         } catch (e: Exception) {
-            Log.w(TAG, "flush", e)
+            HubLog.w(TAG, "flush", e)
             PlaySender.FIRST_RETRY_MS
         }
         if (delay != null) schedule(delay)
@@ -217,7 +216,7 @@ object HubPlays {
                 val event = events.getOrNull(index) ?: throw IOException("Hub returned out of range rejection index")
                 event.eventId to (rejection["detail"]?.toString() ?: "Hub rejected event")
             }
-            Log.w(TAG, "Hub rejected ${reasons.size} of ${events.size}; quarantined")
+            HubLog.w(TAG, "Hub rejected ${reasons.size} of ${events.size}; quarantined")
             store.quarantine(reasons)
             store.remove(events.filter { it.eventId !in reasons })
             PlaySender.Outcome.PARTIAL
@@ -225,7 +224,7 @@ object HubPlays {
     } catch (e: HubException) {
         when (e.code) {
             404 -> PlaySender.Outcome.NO_ENDPOINT
-            413 -> { Log.w(TAG, "play event batch too large; splitting or retaining single event"); PlaySender.Outcome.TOO_LARGE }
+            413 -> { HubLog.w(TAG, "play event batch too large; splitting or retaining single event"); PlaySender.Outcome.TOO_LARGE }
             // signed out (the sign-in again failed), throttled, or not a refusal of the batch at all
             0, 401, 403, 408, 429 -> PlaySender.Outcome.RETRY
             in 400..499 -> PlaySender.Outcome.REFUSED

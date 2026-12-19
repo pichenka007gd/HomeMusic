@@ -1,7 +1,6 @@
 package com.eddyizm.tempus.homemusic
 
 import android.text.InputType
-import android.util.Log
 import android.widget.Toast
 import androidx.preference.EditTextPreference
 import androidx.preference.Preference
@@ -136,7 +135,7 @@ object HubSettings {
                 runCatching {
                     // Room deletes by the primary key: the other fields do not matter
                     AppDatabase.getInstance().serverDao().delete(Server(id, "", "", "", "", null, 0L, false, null))
-                }.onFailure { Log.w(TAG, "Cannot forget the account", it) }
+                }.onFailure { HubLog.w(TAG, "Cannot forget the account", it) }
             }
             HomeMusic.main.post {
                 if (!activity.isFinishing && !activity.isDestroyed) activity.quit()

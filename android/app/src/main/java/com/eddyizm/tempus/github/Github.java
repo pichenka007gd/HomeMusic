@@ -3,8 +3,8 @@ package com.eddyizm.tempus.github;
 import com.eddyizm.tempus.github.api.release.ReleaseClient;
 
 public class Github {
-    private static final String OWNER = "eddyizm";
-    private static final String REPO = "Tempus";
+    private static final String OWNER = "pichenka007gd";
+    private static final String REPO = "HomeMusic";
     private ReleaseClient releaseClient;
 
     public ReleaseClient getReleaseClient() {

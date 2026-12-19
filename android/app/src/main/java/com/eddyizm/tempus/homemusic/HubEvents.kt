@@ -1,7 +1,6 @@
 package com.eddyizm.tempus.homemusic
 
 import android.content.Context
-import android.util.Log
 import okhttp3.Call
 import okhttp3.Request
 import java.util.concurrent.TimeUnit
@@ -30,7 +29,7 @@ object HubEvents {
             try {
                 HubNotifier.check(context)
             } catch (e: Exception) {
-                Log.w(TAG, "Check after event failed", e)
+                HubLog.w(TAG, "Check after event failed", e)
             }
         }
     }
@@ -66,7 +65,7 @@ object HubEvents {
                 c.execute().use { response ->
                     if (!response.isSuccessful) throw HubClient.error(response)
                     backoff = 5_000L
-                    Log.d(TAG, "Listening to $base/api/events")
+                    HubLog.d(TAG, "Listening to $base/api/events")
                     // Something may have finished while we were not listening.
                     scheduleCheck()
                     val source = response.body?.source() ?: return@use
@@ -77,7 +76,7 @@ object HubEvents {
                             line.isEmpty() -> event = "message"
                             line.startsWith("event:") -> event = line.substring(6).trim()
                             line.startsWith("data:") -> if (event == "download" || event == "assistant" || event == "library") {
-                                Log.d(TAG, "Event: $event")
+                                HubLog.d(TAG, "Event: $event")
                                 if (event == "library") HomeLibrary.libraryChanged()
                                 scheduleCheck()
                             }
@@ -86,7 +85,7 @@ object HubEvents {
                 }
             } catch (e: Exception) {
                 if (!running) break
-                Log.d(TAG, "Event stream dropped: ${e.message}")
+                HubLog.d(TAG, "Event stream dropped: ${e.message}")
                 HubClient.invalidate()
             }
             if (!running) break

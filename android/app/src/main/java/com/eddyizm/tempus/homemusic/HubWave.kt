@@ -1,7 +1,6 @@
 package com.eddyizm.tempus.homemusic
 
 import android.os.SystemClock
-import android.util.Log
 import android.view.View
 import android.widget.Toast
 import androidx.media3.common.MediaItem
@@ -78,7 +77,7 @@ object HubWave {
             HomeMusic.main.post {
                 if (activity.isFinishing || activity.isDestroyed) return@post
                 result.onSuccess { play(activity, it) }.onFailure { e ->
-                    Log.w(TAG, "start", e)
+                    HubLog.w(TAG, "start", e)
                     if (fallback != null) return@onFailure fallback.run()
                     val text = (e as? HubException)?.message ?: activity.getString(R.string.homemusic_wave_failed)
                     Toast.makeText(activity, text, Toast.LENGTH_LONG).show()
@@ -283,7 +282,7 @@ object HubWave {
                 renew(wave)
                 return
             }
-            Log.w(TAG, "next ${wave.id}: ${e.message}")
+            HubLog.w(TAG, "next ${wave.id}: ${e.message}")
             if (e !is HubException) HubClient.invalidate()
             wave.failures++
             kickPreload(wave)
@@ -299,7 +298,7 @@ object HubWave {
         val ahead = ahead(player, wave)
         val plan = WavePlan.of(ahead.map { wave.refOf(it.second).orEmpty() }, prepared.map { it.track.ref.orEmpty() })
         val add = plan.add.map { prepared[it] }
-        Log.i(TAG, "next ${wave.id}: ahead ${ahead.map { wave.refOf(it.second) }} → ${prepared.map { it.track.ref }} (kept ${plan.keep})")
+        HubLog.i(TAG, "next ${wave.id}: ahead ${ahead.map { wave.refOf(it.second) }} → ${prepared.map { it.track.ref }} (kept ${plan.keep})")
         if (plan.remove.isEmpty() && add.isEmpty()) return
         val at = plan.insertAt(ahead.map { it.first }, player.mediaItemCount)
         for (i in plan.remove.reversed()) {
@@ -339,7 +338,7 @@ object HubWave {
                     apply(wave, prepared)
                     if (wave.again) ask() else kickPreload(wave)
                 }.onFailure { e ->
-                    Log.w(TAG, "renew: ${e.message}")
+                    HubLog.w(TAG, "renew: ${e.message}")
                     wave.failures++
                     WaveRetry.afterFailure(wave.failures)?.let(::schedule)
                 }

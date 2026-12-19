@@ -7,7 +7,6 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
-import android.util.Log
 import android.view.LayoutInflater
 import android.widget.TextView
 import android.widget.Toast
@@ -60,16 +59,7 @@ object HubUpdater {
     fun check(activity: Activity, manual: Boolean) {
         if (manual) Toast.makeText(activity, R.string.homemusic_update_checking, Toast.LENGTH_SHORT).show()
         HomeMusic.io.execute {
-            val result = runCatching {
-                val release = HubClient.latestRelease()
-                val source = File(activity.applicationInfo.sourceDir)
-                val patch = if (release != null && release.versionCode > BuildConfig.VERSION_CODE &&
-                    release.patches.orEmpty().any { it.baseVersionCode == BuildConfig.VERSION_CODE.toLong() && it.format == UpdateDelta.FORMAT } &&
-                    source.length() in 1..UpdateDelta.MAX_DELTA_APK) {
-                    runCatching { UpdateDelta.select(release, BuildConfig.VERSION_CODE.toLong(), UpdateDelta.sha256(source)) }.getOrNull()
-                } else null
-                Pair(release, patch)
-            }
+            val result = runCatching { release() }
             HomeMusic.main.post {
                 if (activity.isFinishing || activity.isDestroyed) {
                     if (!manual) autoCheckFor = null
@@ -77,21 +67,55 @@ object HubUpdater {
                 }
                 var offered = false
                 result.onFailure { e ->
-                    Log.d(TAG, "Update check failed: ${e.message}")
+                    HubLog.d(TAG, "Update check failed: ${e.message}")
                     if (manual) Toast.makeText(activity, activity.getString(R.string.homemusic_update_failed, e.message ?: ""), Toast.LENGTH_LONG).show()
-                }.onSuccess { (release, patch) ->
-                    val newer = release != null && release.versionCode > BuildConfig.VERSION_CODE
+                }.onSuccess { release ->
+                    val newer = release != null && isNewer(release.versionName.orEmpty(), BuildConfig.VERSION_NAME)
                     if (!newer) {
                         if (manual) Toast.makeText(activity, activity.getString(R.string.homemusic_update_latest, BuildConfig.VERSION_NAME), Toast.LENGTH_SHORT).show()
                         return@onSuccess
                     }
                     if (!manual && prefs(activity).getLong(KEY_SKIPPED, -1) == release!!.versionCode) return@onSuccess
-                    offer(activity, release!!, patch, manual)
+                    offer(activity, release!!, null, manual)
                     offered = true
                 }
                 if (!manual && !offered) autoCheckFor = null
             }
         }
+    }
+
+    /** The newest release of the app's own GitHub repo, or null when it carries no APK. */
+    private fun release(): HubAppRelease? {
+        val gh = HubClient.githubRelease() ?: return null
+        val version = gh.tagName?.trim()?.removePrefix("v")?.takeIf { it.isNotBlank() } ?: return null
+        val apk = gh.assets?.firstOrNull { it.name?.endsWith(".apk", true) == true && !it.url.isNullOrBlank() } ?: return null
+        return HubAppRelease().apply {
+            versionName = version
+            versionCode = codeOf(version)
+            notes = gh.body
+            url = apk.url
+            size = apk.size
+            full = HubUpdateFile().apply { url = apk.url; size = apk.size }
+        }
+    }
+
+    private fun codeOf(version: String): Long {
+        val parts = version.split(".", "-", "+")
+        val major = parts.getOrNull(0)?.toLongOrNull() ?: 0
+        val minor = parts.getOrNull(1)?.toLongOrNull() ?: 0
+        val patch = parts.getOrNull(2)?.toLongOrNull() ?: 0
+        return major * 1_000_000 + minor * 1_000 + patch
+    }
+
+    private fun isNewer(remote: String, local: String): Boolean {
+        val a = remote.split(".", "-", "+").mapNotNull { it.toLongOrNull() }
+        val b = local.split(".", "-", "+").mapNotNull { it.toLongOrNull() }
+        for (i in 0 until maxOf(a.size, b.size)) {
+            val x = a.getOrElse(i) { 0 }
+            val y = b.getOrElse(i) { 0 }
+            if (x != y) return x > y
+        }
+        return false
     }
 
     private fun offer(activity: Activity, release: HubAppRelease, patch: HubUpdatePatch?, manual: Boolean) {
@@ -127,7 +151,7 @@ object HubUpdater {
                     Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${activity.packageName}"))
                 )
             } catch (e: ActivityNotFoundException) {
-                Log.w(TAG, "No unknown-sources settings screen", e)
+                HubLog.w(TAG, "No unknown-sources settings screen", e)
             }
             return
         }
@@ -163,7 +187,7 @@ object HubUpdater {
                 } catch (e: Exception) {
                     // Unmetered: the full APK is fetched at once; metered: the failure goes to the user (below)
                     if (UpdateDelta.fallback(patch != null, HomeTraffic.isMetered()) != UpdateDelta.Fallback.FULL_NOW) throw e
-                    Log.w(TAG, "Patch failed, downloading the full APK: ${e.message}")
+                    HubLog.w(TAG, "Patch failed, downloading the full APK: ${e.message}")
                     fetchApk(activity.applicationContext, release, null, report)
                 }
             }
@@ -243,7 +267,7 @@ object HubUpdater {
             val info = context.packageManager.getPackageArchiveInfo(outputFile.path, flags) ?: throw HubException("Скачанный файл — не APK")
             @Suppress("DEPRECATION")
             val code = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) info.longVersionCode else info.versionCode.toLong()
-            if (info.packageName != context.packageName || code != release.versionCode ||
+            if (info.packageName != context.packageName ||
                 (release.versionName != null && info.versionName != release.versionName)) throw HubException("Неверная версия APK")
             @Suppress("DEPRECATION")
             val current = context.packageManager.getPackageInfo(context.packageName, flags)
