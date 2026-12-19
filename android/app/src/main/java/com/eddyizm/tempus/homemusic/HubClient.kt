@@ -180,6 +180,10 @@ object HubClient {
     private data class AccountSession(val base: String, val cookie: String)
     private data class NativeSession(val target: HubLoginTarget, val cookie: String)
     @Volatile private var nativeSession: NativeSession? = null
+    /** The sign-in answer of [nativeSession], kept so parallel calls reuse it instead of logging in again. */
+    @Volatile private var sessionMe: HubMe? = null
+    @Volatile private var sessionAt = 0L
+    private val loginLock = Any()
     private val accountSession = ThreadLocal<AccountSession>()
     private val fixedCookieHttp: OkHttpClient by lazy {
         http.newBuilder().cookieJar(CookieJar.NO_COOKIES).followRedirects(false).followSslRedirects(false).build()
@@ -250,6 +254,15 @@ object HubClient {
         resolvedBase = null
         capabilityBase = null
         nativeSession = null
+        sessionMe = null
+        sessionAt = 0
+    }
+
+    /** A VPN switch or a handover: only the address is in doubt, the session cookie is not. */
+    @JvmStatic
+    fun forgetAddress() {
+        resolvedBase = null
+        capabilityBase = null
     }
 
     @Volatile private var capabilityBase: String? = null
@@ -335,8 +348,8 @@ object HubClient {
         } catch (e: HubException) {
             throw e
         } catch (e: IOException) {
-            // The home address may have just gone away: pick again once.
-            invalidate()
+            // The home address may have just gone away: pick again once, the session cookie stays.
+            forgetAddress()
             HubLog.w(TAG, "network: ${e.message ?: e.javaClass.simpleName}")
             throw HubException("Хаб недоступен: ${e.message ?: e.javaClass.simpleName}")
         }
@@ -344,9 +357,23 @@ object HubClient {
         return me?.takeIf { it.username == target.username } ?: login(base, target)
     }
 
+    /**
+     * One sign-in at a time: a burst of calls after a start or a VPN switch must not turn into a burst of logins
+     * (the Hub throttles them). A sign-in made moments ago is reused by the threads that waited for the lock.
+     */
     @WorkerThread
     @Throws(IOException::class)
-    private fun login(base: String, target: HubLoginTarget): HubMe {
+    private fun login(base: String, target: HubLoginTarget): HubMe = synchronized(loginLock) {
+        val session = nativeSession
+        if (session != null && session.target == target && SystemClock.elapsedRealtime() - sessionAt < 5_000) {
+            sessionMe?.let { return it }
+        }
+        loginOnce(base, target)
+    }
+
+    @WorkerThread
+    @Throws(IOException::class)
+    private fun loginOnce(base: String, target: HubLoginTarget): HubMe {
         if (HubConfig.loginTarget(base) != target) {
             throw HubException("Выбран другой сервер или аккаунт", 401)
         }
@@ -361,6 +388,8 @@ object HubClient {
             val me = parse(r, HubMe::class.java)
             if (me.username != target.username) throw HubException("Хаб вернул другой аккаунт", 401)
             nativeSession = NativeSession(target, cookie)
+            sessionMe = me
+            sessionAt = SystemClock.elapsedRealtime()
             cookieJar.saveFromResponse(request.url, cookies)
             flushCookies()
             return me
@@ -449,6 +478,7 @@ object HubClient {
         val prepared = request.build()
         try {
             loginHttp.newCall(prepared).execute().use { r ->
+                trace(prepared, r, 0)
                 if (!r.isSuccessful) throw error(r)
                 if (explicitProbe == null) cookieJar.saveFromResponse(prepared.url, Cookie.parseAll(prepared.url, r.headers))
                 flushCookies()
@@ -457,9 +487,28 @@ object HubClient {
         } catch (e: HubException) {
             throw e
         } catch (e: IOException) {
-            invalidate()
+            forgetAddress()
             HubLog.w(TAG, "network: ${e.message ?: e.javaClass.simpleName}")
             throw HubException("Хаб недоступен: ${e.message ?: e.javaClass.simpleName}")
+        }
+    }
+
+    /** Every request and its outcome in the log: the phone's network is the usual suspect. */
+    private fun trace(request: Request, response: Response, started: Long) {
+        val took = if (started == 0L) "" else " in ${SystemClock.elapsedRealtime() - started} ms"
+        val line = "${request.method} ${request.url.encodedPath} -> ${response.code}$took"
+        if (response.isSuccessful) HubLog.d(TAG, line) else HubLog.w(TAG, line)
+    }
+
+    private fun execute(request: Request): Response {
+        val started = SystemClock.elapsedRealtime()
+        return try {
+            val response = fixedCookieHttp.newCall(request).execute()
+            trace(request, response, started)
+            response
+        } catch (e: IOException) {
+            HubLog.w(TAG, "${request.method} ${request.url.encodedPath} failed in ${SystemClock.elapsedRealtime() - started} ms: ${e.message ?: e.javaClass.simpleName}")
+            throw e
         }
     }
 
@@ -472,8 +521,13 @@ object HubClient {
         } catch (e: HubException) {
             throw e
         } catch (e: IOException) {
+            // A VPN switch or a handover: pick the address again and repeat a read once, writes stay the caller's.
             HubLog.w(TAG, "network: ${e.message ?: e.javaClass.simpleName}")
-            throw e
+            forgetAddress()
+            val read = runCatching { build(baseUrl()).method == "GET" }.getOrDefault(false)
+            if (!read) throw e
+            Thread.sleep(700)
+            return callOnce(build, handle)
         }
     }
 
@@ -482,11 +536,11 @@ object HubClient {
     private fun <T> callOnce(build: (base: String) -> Request, handle: (Response) -> T): T {
         accountSession.get()?.let { session ->
             val request = build(session.base).newBuilder().header("Cookie", session.cookie).build()
-            return fixedCookieHttp.newCall(request).execute().use { if (!it.isSuccessful) throw error(it); handle(it) }
+            return execute(request).use { if (!it.isSuccessful) throw error(it); handle(it) }
         }
         val base = baseUrl()
         val target = HubConfig.loginTarget(base) ?: throw HubException("Сначала войдите в выбранный сервер", 401)
-        val first = fixedCookieHttp.newCall(authenticatedRequest(build(base), target)).execute()
+        val first = execute(authenticatedRequest(build(base), target))
         if (HubConfig.loginTarget(base) != target) {
             first.close()
             throw HubException("Выбран другой сервер или аккаунт", 401)
@@ -494,7 +548,7 @@ object HubClient {
         if (first.code != 401) return first.use { if (!it.isSuccessful) throw error(it); handle(it) }
         first.close()
         login(base, target)
-        return fixedCookieHttp.newCall(authenticatedRequest(build(base), target)).execute().use { if (!it.isSuccessful) throw error(it); handle(it) }
+        return execute(authenticatedRequest(build(base), target)).use { if (!it.isSuccessful) throw error(it); handle(it) }
     }
 
     // --- API --------------------------------------------------------------------------------

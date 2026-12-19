@@ -66,17 +66,14 @@ async def password_login(s: AsyncSession, username: str, password: str) -> tuple
         raise HTTPException(429, "Слишком много попыток входа. Попробуйте через 30 секунд.",
                             headers={"Retry-After": str(_PASSWORD_WINDOW_S)})
 
-    attempt = object()
-    _password_attempts[attempt] = name, None
+    # Only failures count: a burst of parallel calls after a start or a VPN switch signs in once (the app does
+    # single-flight) and a correct password must never be throttled by its own success.
     try:
         return await login(s, username, password)
     except HTTPException as exc:
         if exc.status_code == 401:
-            _password_attempts[attempt] = name, monotonic() + _PASSWORD_WINDOW_S
+            _password_attempts[object()] = name, monotonic() + _PASSWORD_WINDOW_S
         raise
-    finally:
-        if _password_attempts[attempt][1] is None:
-            del _password_attempts[attempt]
 
 
 async def login(s: AsyncSession, username: str, password: str) -> tuple[User, str]:

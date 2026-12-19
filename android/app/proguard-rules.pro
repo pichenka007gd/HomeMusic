@@ -50,6 +50,8 @@
 }
 -keep class com.eddyizm.tempus.homemusic.HubAuthOptions { *; }
 -keep class com.eddyizm.tempus.homemusic.HubGoogleLogin { *; }
+-keep class com.eddyizm.tempus.homemusic.HubLogAck { *; }
+-keep class com.eddyizm.tempus.homemusic.HubGitHub* { *; }
 # Sign-in with Google: Credential Manager finds its Play services provider by reflection
 -if class androidx.credentials.CredentialManager
 -keep class androidx.credentials.playservices.** { *; }

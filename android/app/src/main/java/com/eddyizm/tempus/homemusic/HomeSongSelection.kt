@@ -259,13 +259,18 @@ object HomeSongSelection {
     private fun setLiked(context: Context, songs: List<Child>, liked: Boolean) {
         val repository = FavoriteRepository()
         for (song in songs) {
+            HubLog.d("Like", "${if (liked) "+" else "-"} ${song.id} «${song.title}» offline=${NetworkUtil.isOffline()} hub=${HubTracks.isHub(song.id)}")
             if (HubTracks.isHub(song.id)) {
                 HubTracks.setLiked(context, song, liked)
             } else if (NetworkUtil.isOffline()) {
+                HubLog.d("Like", "${song.id}: offline, queued for Navidrome later")
                 repository.starLater(song.id, null, null, liked)
             } else {
                 val retry = object : StarCallback {
-                    override fun onError() = repository.starLater(song.id, null, null, liked)
+                    override fun onError() {
+                        HubLog.w("Like", "${song.id}: Navidrome did not take the star, queued")
+                        repository.starLater(song.id, null, null, liked)
+                    }
                 }
                 if (liked) repository.star(song.id, null, null, retry) else repository.unstar(song.id, null, null, retry)
             }

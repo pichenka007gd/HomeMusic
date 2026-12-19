@@ -2,6 +2,9 @@ package com.eddyizm.tempus.homemusic
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.os.Build
 import android.util.Log
 import com.eddyizm.tempus.BuildConfig
@@ -36,6 +39,7 @@ object HubLog {
 
     @Volatile private var dir: File? = null
     @Volatile private var prefs: SharedPreferences? = null
+    @Volatile private var lastNetwork: String? = null
 
     /** Call once at start: creates the folder, drops week-old files, catches uncaught exceptions. */
     @JvmStatic
@@ -53,8 +57,58 @@ object HubLog {
                 crash("Uncaught on ${thread.name}", error)
                 previous?.uncaughtException(thread, error)
             }
-            i(TAG, "log started: ${BuildConfig.VERSION_NAME}, ${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE}")
+            i(TAG, "log started: ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}), " +
+                "${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT}), " +
+                "network: ${network(context)}")
+            watchNetwork(context)
         }
+    }
+
+    /** VPN switches and handovers are the usual reason a request «disappears»: their moments belong in the log. */
+    private fun watchNetwork(context: Context) {
+        try {
+            val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+            cm.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) {
+                    i(TAG, "network up: ${network(context)}")
+                }
+
+                override fun onLost(network: Network) {
+                    i(TAG, "network lost")
+                }
+
+                override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
+                    val now = describe(caps)
+                    if (now != lastNetwork) {
+                        lastNetwork = now
+                        i(TAG, "network: $now")
+                    }
+                }
+            })
+        } catch (e: Exception) {
+            w(TAG, "network callback unavailable: ${e.message}")
+        }
+    }
+
+    private fun network(context: Context): String = try {
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        describe(cm.getNetworkCapabilities(cm.activeNetwork))
+    } catch (e: Exception) {
+        "?"
+    }
+
+    private fun describe(caps: NetworkCapabilities?): String {
+        if (caps == null) return "no network"
+        val transport = when {
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) -> "VPN"
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "Wi-Fi"
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "mobile"
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "ethernet"
+            else -> "other"
+        }
+        val metered = if (caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)) "unmetered" else "metered"
+        val validated = if (caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) "validated" else "not validated"
+        return "$transport, $metered, $validated"
     }
 
     @JvmStatic

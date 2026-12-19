@@ -99,6 +99,7 @@ internal object CatalogFavorites {
         val cmd = CatalogCommand(account, user, ref, starred, before, UUID.randomUUID().toString(),
             PlayEvent.iso(System.currentTimeMillis()), HubPlays.client, HubPlays.contextOf(HubTracks.ID_PREFIX + ref))
         try { queue.add(cmd) } catch (e: IOException) { HubLog.w("CatalogFavorites", "save", e); return false }
+        HubLog.d("CatalogFavorites", "favorite ${if (starred) "+" else "-"} $ref queued (${cmd.eventId.take(8)})")
         decisions[cmd.eventId] = CatalogFavoriteDecision(HubTracks.ID_PREFIX + ref, before, starred,
             cmd.eventId, cmd.timestamp)
         schedule(0)
@@ -126,9 +127,14 @@ internal object CatalogFavorites {
             val cmd = result.command
             when (result.outcome) {
                 CatalogCommandSender.Outcome.EMPTY -> return
-                CatalogCommandSender.Outcome.RETRY -> { schedule(30_000); return }
+                CatalogCommandSender.Outcome.RETRY -> {
+                    result.error?.let { HubLog.w("CatalogFavorites", "favorite ${cmd?.ref} retry: ${it.code} ${it.message}") }
+                    schedule(30_000)
+                    return
+                }
                 CatalogCommandSender.Outcome.ACCEPTED -> {
                     checkNotNull(cmd)
+                    HubLog.d("CatalogFavorites", "favorite ${if (cmd.starred) "+" else "-"} ${cmd.ref} accepted")
                     HomeMusic.main.post {
                         if (identity()?.first == account) {
                             synchronized(this) { decisions.remove(cmd.eventId) }?.accepted()
@@ -140,6 +146,8 @@ internal object CatalogFavorites {
                 }
                 CatalogCommandSender.Outcome.REFUSED -> {
                     checkNotNull(cmd)
+                    HubLog.w("CatalogFavorites", "favorite ${if (cmd.starred) "+" else "-"} ${cmd.ref} refused: " +
+                        "${result.error?.code} ${result.error?.message}")
                     HomeMusic.main.post {
                         if (identity()?.first == account) {
                             val current = synchronized(this) { decisions.remove(cmd.eventId) }?.failed() ?: cmd.before
