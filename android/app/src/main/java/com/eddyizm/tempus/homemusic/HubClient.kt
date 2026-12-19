@@ -790,6 +790,16 @@ object HubClient {
     @WorkerThread
     @Throws(IOException::class)
     fun githubRelease(): HubGitHubRelease? {
+        try {
+            return apiRelease()
+        } catch (e: IOException) {
+            // api.github.com is the first thing a bad route takes down; the site's redirect still answers
+            HubLog.w(TAG, "GitHub API unavailable (${e.message ?: e.javaClass.simpleName}), asking the releases page")
+            return pageRelease()
+        }
+    }
+
+    private fun apiRelease(): HubGitHubRelease? {
         val request = Request.Builder()
             .url("https://api.github.com/repos/pichenka007gd/HomeMusic/releases/latest")
             .header("Accept", "application/vnd.github+json")
@@ -798,6 +808,27 @@ object HubClient {
             if (r.code == 404) return null
             if (!r.isSuccessful) throw error(r)
             return parse(r, HubGitHubRelease::class.java)
+        }
+    }
+
+    /** Without the API: `/releases/latest` redirects to `/releases/tag/vX.Y.Z`, the asset has a stable URL. */
+    private fun pageRelease(): HubGitHubRelease? {
+        val request = Request.Builder()
+            .url("https://github.com/pichenka007gd/HomeMusic/releases/latest")
+            .header("Accept", "text/html")
+            .build()
+        fixedCookieHttp.newCall(request).execute().use { r ->
+            val location = r.header("Location") ?: return null
+            val tag = location.substringAfterLast("/tag/").trim().takeIf { it.isNotBlank() } ?: return null
+            HubLog.i(TAG, "GitHub says the latest release is $tag")
+            return HubGitHubRelease().apply {
+                tagName = tag
+                assets = listOf(HubGitHubAsset().apply {
+                    name = "HomeMusic-pichenka007gd.apk"
+                    size = 0
+                    url = "https://github.com/pichenka007gd/HomeMusic/releases/latest/download/HomeMusic-pichenka007gd.apk"
+                })
+            }
         }
     }
 

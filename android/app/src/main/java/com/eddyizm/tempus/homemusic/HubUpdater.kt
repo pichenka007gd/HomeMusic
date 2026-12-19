@@ -33,9 +33,15 @@ object HubUpdater {
     private const val TAG = "HubUpdater"
     private const val PREFS = "homemusic_updater"
     private const val KEY_SKIPPED = "skipped_version"
+    private const val KEY_READY = "ready_path"
+    private const val KEY_READY_VERSION = "ready_version"
     private val downloading = AtomicBoolean(false)
     private val updateHttp: OkHttpClient by lazy {
-        HubClient.http.newBuilder().cookieJar(CookieJar.NO_COOKIES).followRedirects(false).followSslRedirects(false).build()
+        // GitHub's release asset URL redirects to its storage host, so redirects must be followed
+        HubClient.http.newBuilder().cookieJar(CookieJar.NO_COOKIES).followRedirects(true).followSslRedirects(true)
+            .connectTimeout(20, java.util.concurrent.TimeUnit.SECONDS)
+            .readTimeout(120, java.util.concurrent.TimeUnit.SECONDS)
+            .build()
     }
 
     // The activity an automatic check runs for, until its dialog closes: coming back to the app
@@ -45,13 +51,48 @@ object HubUpdater {
 
     private fun prefs(context: Context) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
-    /** Automatic check, every time the app comes to the foreground. */
+    /** Automatic check, every time the app comes to the foreground: a downloaded update first, then GitHub. */
     @JvmStatic
     fun checkOnStart(activity: Activity) {
         val running = autoCheckFor?.get()
         if (running != null && !running.isFinishing && !running.isDestroyed) return
         autoCheckFor = WeakReference(activity)
+        val ready = readyApk(activity)
+        if (ready != null) {
+            if (isNewer(ready.second, BuildConfig.VERSION_NAME)) {
+                offerInstall(activity, ready.first, ready.second)
+            } else {
+                // installed already (or an older file): nothing to offer
+                ready.first.delete()
+                prefs(activity).edit().remove(KEY_READY).remove(KEY_READY_VERSION).apply()
+                autoCheckFor = null
+            }
+            return
+        }
         check(activity, manual = false)
+    }
+
+    /** The APK a previous launch downloaded and verified, if it is still there. */
+    private fun readyApk(context: Context): Pair<File, String>? {
+        val path = prefs(context).getString(KEY_READY, null) ?: return null
+        val version = prefs(context).getString(KEY_READY_VERSION, null) ?: return null
+        val file = File(path)
+        if (!file.exists() || file.length() == 0L) {
+            prefs(context).edit().remove(KEY_READY).remove(KEY_READY_VERSION).apply()
+            return null
+        }
+        return file to version
+    }
+
+    /** The update is on the phone: one tap opens the system installer. */
+    private fun offerInstall(activity: Activity, file: File, version: String) {
+        MaterialAlertDialogBuilder(activity)
+            .setTitle(R.string.homemusic_update_title)
+            .setMessage(activity.getString(R.string.homemusic_update_ready, version))
+            .setPositiveButton(R.string.homemusic_update_install) { _, _ -> install(activity, file) }
+            .setNegativeButton(R.string.homemusic_update_later, null)
+            .setOnDismissListener { autoCheckFor = null }
+            .show()
     }
 
     /** [manual]: from settings — always answers, also when there is nothing new. */
@@ -76,7 +117,12 @@ object HubUpdater {
                         return@onSuccess
                     }
                     if (!manual && prefs(activity).getLong(KEY_SKIPPED, -1) == release!!.versionCode) return@onSuccess
-                    offer(activity, release!!, null, manual)
+                    if (!manual && !HomeTraffic.isMetered()) {
+                        // Wi-Fi: no questions, the APK is fetched quietly and offered on the next launch
+                        downloadQuietly(activity, release!!)
+                    } else {
+                        offer(activity, release!!, null, manual)
+                    }
                     offered = true
                 }
                 if (!manual && !offered) autoCheckFor = null
@@ -211,6 +257,33 @@ object HubUpdater {
         }
     }
 
+    /** Downloads and verifies the APK with no dialog; the install is offered right away or on the next launch. */
+    private fun downloadQuietly(activity: Activity, release: HubAppRelease) {
+        if (!downloading.compareAndSet(false, true)) return
+        HubLog.i(TAG, "update ${release.versionName} found, downloading quietly")
+        HomeMusic.io.execute {
+            val result = runCatching { fetchApk(activity.applicationContext, release, null) { _, _ -> } }
+            downloading.set(false)
+            HomeMusic.main.post {
+                result.onSuccess { file ->
+                    val ready = File(file.parentFile, "ready-${release.versionName}.apk")
+                    if (ready.exists()) ready.delete()
+                    val kept = file.renameTo(ready) || file.copyTo(ready, overwrite = true).exists()
+                    if (!kept) {
+                        HubLog.w(TAG, "cannot keep the downloaded APK")
+                        return@post
+                    }
+                    prefs(activity).edit().putString(KEY_READY, ready.path)
+                        .putString(KEY_READY_VERSION, release.versionName).apply()
+                    HubLog.i(TAG, "update ${release.versionName} ready: ${ready.length()} bytes")
+                    if (!activity.isFinishing && !activity.isDestroyed) offerInstall(activity, ready, release.versionName.orEmpty())
+                }.onFailure { e ->
+                    HubLog.w(TAG, "quiet update download failed: ${e.message}")
+                }
+            }
+        }
+    }
+
     private fun updateSize(context: Context, bytes: Long): String =
         if (bytes < 1024 * 1024) context.getString(R.string.homemusic_update_size_kib, bytes / 1024.0)
         else context.getString(R.string.homemusic_update_size_mib, bytes / (1024.0 * 1024))
@@ -218,17 +291,20 @@ object HubUpdater {
     private fun fetchApk(context: Context, release: HubAppRelease, patch: HubUpdatePatch?, onProgress: (Long, Long) -> Unit): File {
         val full = release.full?.takeIf { UpdateDelta.validFile(it, "apk") }
         val entry = patch ?: full
-        val path = entry?.url ?: "/app/latest.apk"
-        if (entry == null && release.url != null && release.url != "/app/latest.apk") throw HubException("Неверная ссылка")
+        val path = entry?.url ?: release.url ?: "/app/latest.apk"
         val limit = if (patch != null) UpdateDelta.MAX_PATCH else UpdateDelta.MAX_APK
         val expectedSize = entry?.size ?: release.size
         val expectedHash = entry?.sha256 ?: release.sha256
         val dir = File(context.cacheDir, "updates").apply { mkdirs() }
-        dir.listFiles()?.filter { System.currentTimeMillis() - it.lastModified() > 24 * 60 * 60 * 1000L }?.forEach { it.delete() }
+        // a downloaded update waits for the user until installed; only stray temp files are dropped
+        dir.listFiles()?.filter { !it.name.startsWith("ready-") && System.currentTimeMillis() - it.lastModified() > 24 * 60 * 60 * 1000L }
+            ?.forEach { it.delete() }
         val inputFile = File.createTempFile("download-", ".tmp", dir)
         val outputFile = File.createTempFile("update-", ".apk", dir)
         try {
-            val url = (HubClient.baseUrl() + "/").toHttpUrl().resolve(path) ?: throw HubException("Неверная ссылка")
+            // the APK lives on GitHub, not on the Hub: an absolute URL needs no configured address
+            val url = if (path.startsWith("http")) path.toHttpUrl()
+            else (HubClient.baseUrl() + "/").toHttpUrl().resolve(path) ?: throw HubException("Неверная ссылка")
             updateHttp.newCall(Request.Builder().url(url).build()).execute().use { response ->
                 if (!response.isSuccessful) throw HubClient.error(response)
                 val body = response.body ?: throw HubException("Пустой ответ Хаба")

@@ -86,6 +86,7 @@
     <string name="homemusic_update_title">Доступно обновление HomeMusic</string>
     <string name="homemusic_update_message">Сейчас установлена версия %1$s, доступна %2$s.</string>
     <string name="homemusic_update_install">Установить</string>
+    <string name="homemusic_update_ready">Версия %1$s уже скачана по Wi-Fi. Установить сейчас? Приложение перезапустится</string>
     <string name="homemusic_update_later">Позже</string>
     <string name="homemusic_update_skip">Пропустить</string>
     <string name="homemusic_update_allow_install">Разрешите HomeMusic устанавливать приложения и нажмите «Установить» ещё раз</string>
