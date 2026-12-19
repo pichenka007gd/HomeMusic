@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- A small green strip above the content: update download, track download, sync. The progress fills the whole
-     strip from left to right behind the text; the strip is part of the layout, so it never covers the screen. -->
+     strip from left to right behind the text; the strip is part of the layout, so it never covers the screen.
+     The name scrolls in its own window; the numbers on the right are always visible. -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/homemusic_status_bar"
     android:layout_width="match_parent"
@@ -19,16 +20,38 @@
         android:progressBackgroundTint="@android:color/transparent"
         android:progressTint="#55FFFFFF" />
 
-    <TextView
-        android:id="@+id/homemusic_status_text"
+    <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:ellipsize="end"
-        android:maxLines="1"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
         android:paddingStart="12dp"
         android:paddingTop="3dp"
         android:paddingEnd="12dp"
-        android:paddingBottom="3dp"
-        android:textColor="@android:color/white"
-        android:textSize="11sp" />
+        android:paddingBottom="3dp">
+
+        <TextView
+            android:id="@+id/homemusic_status_text"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:ellipsize="marquee"
+            android:focusable="true"
+            android:focusableInTouchMode="true"
+            android:marqueeRepeatLimit="marquee_forever"
+            android:scrollHorizontally="true"
+            android:singleLine="true"
+            android:textColor="@android:color/white"
+            android:textSize="11sp" />
+
+        <TextView
+            android:id="@+id/homemusic_status_metrics"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="8dp"
+            android:maxLines="1"
+            android:textColor="@android:color/white"
+            android:textSize="11sp"
+            android:textStyle="bold" />
+    </LinearLayout>
 </FrameLayout>
