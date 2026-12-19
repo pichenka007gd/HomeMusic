@@ -447,6 +447,78 @@ async def test_deezer_preview_when_no_source_has_it(env):
     assert svc.deezer.previews >= 1  # a fresh signed link, not the cached catalog one
 
 
+async def test_quick_play_uses_fast_http_copy_of_known_soulseek_track(env, monkeypatch):
+    from app import listen
+    from app.config import get_settings
+    from app.providers.base import file_ref
+
+    get_settings().cfg.soulseek.flac_after_play = True
+
+    async def stalled(*args, **kwargs):
+        await asyncio.Future()
+
+    monkeypatch.setattr(env["hm"], "search", stalled)
+    env["fm"].cands = [cand("fast", "https://cdn.test/good.mp3", provider="hitmos_fm")]
+    peer = cand("peer", "", provider="soulseek")
+    await listen.remember_files([peer])
+    ref = file_ref(peer.provider, peer.provider_id)
+    r = await asyncio.wait_for(env["client"].get("/api/listen/stream", params={"ref": ref},
+                                                 headers={"Range": "bytes=0-9"}), 1.0)
+    assert r.status_code == 206 and r.content == AUDIO[:10]
+    assert (await listen.file_candidate(ref)).provider == "soulseek"  # downloads never grab the HTTP copy
+    info = (await env["client"].get("/api/listen", params={"ref": ref})).json()
+    assert info["ref"] == ref and info["provider"] == "hitmos_fm"
+
+
+async def test_slow_sources_give_way_to_preview_without_waiting_for_flac(env, monkeypatch):
+    from sqlalchemy import select
+
+    from app import listen
+    from app.config import get_settings
+    from app.db import session_scope
+    from app.jobs.playback_flac import KIND
+    from app.models import Job
+    from app.providers.base import Candidate
+    from app.services import svc
+
+    get_settings().cfg.soulseek.flac_after_play = True
+    monkeypatch.setattr(listen, "FAST_PICK_S", 0.07)
+
+    async def stalled(*args, **kwargs):
+        await asyncio.Future()
+
+    for p in (env["hm"], env["fm"]):
+        monkeypatch.setattr(p, "search", stalled)
+    soul = FakeProvider("soulseek", [Candidate(provider="soulseek", provider_id="want-flac", artist="Кино",
+                                               title="Группа крови", page_url="soulseek://file/want-flac")], streams=False)
+    svc.providers["soulseek"] = soul
+    r = await asyncio.wait_for(env["client"].get("/api/listen/stream", params={"ref": "dz:100"},
+                                                 headers={"Range": "bytes=0-9"}), 1.0)
+    assert r.status_code == 206 and r.content == AUDIO[:10]
+    assert r.headers["x-homemusic-listen-kind"] == "preview" and soul.searched == soul.fetched == 0
+    assert (await env["client"].get("/api/listen/stream", params={"ref": "dz:100"},
+                                   headers={"Range": "bytes=0-9"})).status_code == 206
+    await asyncio.gather(*list(listen._tasks))
+    async with session_scope() as s:
+        queued = (await s.scalars(select(Job).where(Job.kind == KIND))).all()
+        assert len(queued) == 1 and queued[0].priority < 0 and queued[0].payload_json["ref"] == "dz:100"
+
+
+async def test_fast_file_search_returns_ready_results_when_another_provider_stalls(env, monkeypatch):
+    from app.api import search
+
+    monkeypatch.setattr(search, "SEARCH_BUDGET_S", 0.06)
+
+    async def stalled(*args, **kwargs):
+        await asyncio.Future()
+
+    monkeypatch.setattr(env["hm"], "search", stalled)
+    env["fm"].cands = [cand("ready", "https://cdn.test/good.mp3", provider="hitmos_fm")]
+    r = await asyncio.wait_for(env["client"].get("/api/search/providers", params={"q": "Кино - Группа крови"}), 1)
+    assert r.status_code == 200 and [c["provider_id"] for c in r.json()["candidates"]] == ["ready"]
+    assert any("hitmoz" in e for e in r.json()["errors"])
+
+
 async def test_full_song_request_never_plays_a_preview(env):
     c = env["client"]
     assert (await c.get("/api/listen", params={"ref": "dz:100"})).json()["kind"] == "preview"
@@ -594,14 +666,16 @@ async def test_nothing_to_play(env):
     assert (await c.get("/api/listen", params={"ref": "nonsense"})).status_code == 400
 
 
-async def test_owned_track_plays_the_library_file(env, monkeypatch):
+@pytest.mark.parametrize(("suffix", "media_type"), [("mp3", "audio/mpeg"), ("flac", "audio/flac")])
+async def test_owned_track_plays_the_library_file(env, monkeypatch, suffix, media_type):
     from unittest.mock import AsyncMock
     from app.services import svc
     from app.db import session_scope
     from app.matching.normalize import fingerprint
     from app.models import Track
 
-    rel = "Кино/1988 - Группа крови/1-01 - Группа крови.mp3"
+    monkeypatch.setattr("starlette.responses.guess_type", lambda _: (None, None))
+    rel = f"Кино/1988 - Группа крови/1-01 - Группа крови.{suffix}"
     f = env["music"] / "library" / rel
     f.parent.mkdir(parents=True)
     f.write_bytes(AUDIO)
@@ -618,6 +692,7 @@ async def test_owned_track_plays_the_library_file(env, monkeypatch):
     assert r.json()["nd_song_id"] is None  # Navidrome hasn't scanned it yet
     r = await c.get(r.json()["stream_url"], headers={"Range": "bytes=0-9"})
     assert r.status_code == 206 and r.content == AUDIO[:10]
+    assert r.headers["content-type"] == media_type
 
     # scanned meanwhile: the cached choice is looked up again and carries the song id (♥ in the player)
     async with session_scope() as s:

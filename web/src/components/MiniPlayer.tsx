@@ -9,12 +9,31 @@ import { LikeButton } from './LikeButton';
 import { TrackMenuButton } from './TrackMenu';
 import { Cover, IconButton, Spinner, cx } from './ui';
 
+export interface GuestPlayerActions {
+  liked: boolean;
+  likeDisabled: boolean;
+  onLike: () => void;
+  downloadUrl: string;
+  waveByTrack?: () => void;
+}
+
+export function GuestPlayerLike({ actions, title, size = 20 }: { actions: GuestPlayerActions; title: string; size?: number }) {
+  return <IconButton icon="heart" filled={actions.liked} size={size} aria-pressed={actions.liked}
+    label={`Избранное: ${title}`} disabled={actions.likeDisabled} onClick={actions.onLike}
+    className={actions.liked ? '!text-accent' : 'text-muted hover:text-fg'} />;
+}
+
+export function GuestPlayerDownload({ href }: { href: string }) {
+  return <a href={href} download aria-label="Скачать на устройство" title="Скачать на устройство"
+    className="grid h-11 w-9 shrink-0 place-items-center rounded-full text-muted hover:text-fg"><Icon name="download" size={19} /></a>;
+}
+
 /** Listening to a catalog track before downloading it: sits above the tab bar (inside the app: at the bottom of
  * the Hub page, which the app keeps above its own player). Publishes its height as `--player-h`.
  * ♥ stars the song (a track that isn't downloaded is downloaded first); ⏮/⏭ move through the list it was
  * started from («Моя волна» — 〜 before the artist: the list goes on by itself, `lib/wave.ts`). In a plain browser
  * a tap on the track opens the full player with the queue (`/player`); inside the app — the album. */
-export function MiniPlayer() {
+export function MiniPlayer({ guestActions }: { guestActions?: GuestPlayerActions } = {}) {
   const track = useListen((s) => s.track);
   const phase = useListen((s) => s.phase);
   const info = useListen((s) => s.info);
@@ -23,7 +42,7 @@ export function MiniPlayer() {
   const duration = useListen((s) => s.duration);
   const volume = useListen((s) => s.volume);
   const dl = useListen((s) => (s.track ? s.downloads.get(s.track.ref) : undefined));
-  const canNext = useListen((s) => hasNext(s) || (s.repeat === 'all' && !s.context.startsWith('wave:')));
+  const canNext = useListen((s) => hasNext(s) || (s.context.startsWith('wave:') ? !!s.track?.guest : s.repeat === 'all'));
   const canPrev = useListen(hasPrev);
   const onWave = useListen((s) => s.context.startsWith('wave:'));
   const [busy, setBusy] = useState(false);
@@ -125,8 +144,13 @@ export function MiniPlayer() {
                 onChange={(e) => setVolume(Number(e.target.value) / 100)} />
             </div>
           )}
-          <TrackMenuButton track={{ ...track, nd_song_id: info?.nd_song_id }} className="w-9" inPlayer />
-          <LikeButton songId={info?.nd_song_id} refId={track.ref} title={track.title} data={{ ...track }} className="-mr-1" />
+          {track.guest ? guestActions && <>
+            <GuestPlayerDownload href={guestActions.downloadUrl} />
+            <GuestPlayerLike actions={guestActions} title={track.title} />
+          </> : <>
+            <TrackMenuButton track={{ ...track, nd_song_id: info?.nd_song_id }} className="w-9" inPlayer />
+            <LikeButton songId={info?.nd_song_id} refId={track.ref} title={track.title} data={{ ...track }} className="-mr-1" />
+          </>}
           <button
             type="button"
             onClick={toggle}

@@ -22,6 +22,7 @@ class User(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     nd_username: Mapped[str] = mapped_column(String(128), unique=True)
+    display_name: Mapped[str | None] = mapped_column(String(40))
     nd_password_enc: Mapped[str] = mapped_column(Text)
     is_admin: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
@@ -32,10 +33,21 @@ class User(Base):
     email: Mapped[str | None] = mapped_column(String(320), unique=True)
     last_seen_at: Mapped[datetime | None] = mapped_column(DateTime)
     yandex_import_at: Mapped[datetime | None] = mapped_column(DateTime)
+    spotify_import_at: Mapped[datetime | None] = mapped_column(DateTime)
 
 
 # Navidrome looks up usernames using SQLite's ASCII case-insensitive collation.
 Index("uq_users_nd_username_nocase", User.nd_username.collate("NOCASE"), unique=True)
+
+
+class AccountApiUsage(Base):
+    __tablename__ = "account_api_usage"
+
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    burst_window: Mapped[int] = mapped_column(Integer)
+    burst_count: Mapped[int] = mapped_column(Integer)
+    day_window: Mapped[int] = mapped_column(Integer)
+    day_count: Mapped[int] = mapped_column(Integer)
 
 
 class SearchHistory(Base):
@@ -56,6 +68,15 @@ class GuestUsage(Base):
     action: Mapped[str] = mapped_column(String(16), primary_key=True)
     minute: Mapped[int] = mapped_column(Integer, index=True)
     requests: Mapped[int] = mapped_column(Integer)
+
+
+class GuestProfile(Base):
+    __tablename__ = "guest_profiles"
+
+    token_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime, index=True)
+    favorites: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    events: Mapped[list[Any]] = mapped_column(JSON, default=list)
 
 
 class AssistantDailyUsage(Base):
@@ -180,6 +201,39 @@ class CatalogCache(Base):
     payload_json: Mapped[dict[str, Any]] = mapped_column(JSON)
     fetched_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     ttl_s: Mapped[int] = mapped_column(Integer)
+
+
+class SoulseekTrack(Base):
+    """One lossy track in the split search/download pipeline: `app/library/soulseek_pipeline.py`."""
+
+    __tablename__ = "soulseek_tracks"
+
+    track_id: Mapped[int] = mapped_column(ForeignKey("tracks.id", ondelete="CASCADE"), primary_key=True)
+    # new -> searching -> open -> replacing -> upgraded; done: no candidates, exhausted or no longer lossy
+    status: Mapped[str] = mapped_column(String(16), default="new", index=True)
+    imprint: Mapped[list[int] | None] = mapped_column(JSON)  # Chromaprint of the original
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    searched_at: Mapped[datetime | None] = mapped_column(DateTime)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
+    error: Mapped[str | None] = mapped_column(Text)
+
+
+class SoulseekCandidate(Base):
+    """A file a search found, once: the downloader only reads these rows."""
+
+    __tablename__ = "soulseek_candidates"
+    __table_args__ = (UniqueConstraint("track_id", "peer", "filename"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    track_id: Mapped[int] = mapped_column(ForeignKey("tracks.id", ondelete="CASCADE"), index=True)
+    rank: Mapped[int] = mapped_column(Integer)  # relevance order, best first
+    peer: Mapped[str] = mapped_column(String(500))
+    filename: Mapped[str] = mapped_column(String(4096))
+    size: Mapped[int] = mapped_column(Integer)
+    state: Mapped[str] = mapped_column(String(16), default="pending")  # pending/tried/mismatch/unavailable
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    verdict: Mapped[str | None] = mapped_column(String(512))
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
 
 
 class DownloadBatch(Base):

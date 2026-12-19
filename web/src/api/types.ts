@@ -14,6 +14,7 @@ export interface LoginIn {
 export interface MeOut {
   id: number;
   username: string;
+  display_name?: string | null;
   is_admin: boolean;
   public_music_url: string;
   public_hub_url?: string;
@@ -367,6 +368,7 @@ export interface SearchTracksOut {
 export interface ProviderSearchOut {
   candidates: Candidate[];
   errors: string[];
+  indexed?: Candidate[];
 }
 
 // --- downloads --------------------------------------------------------------------------------

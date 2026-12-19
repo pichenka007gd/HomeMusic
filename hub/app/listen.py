@@ -53,7 +53,6 @@ from app.catalog.deezer import CatalogNotFound
 from app.catalog.models import split_ref
 from app.catalog.yandex import russian_original
 from app.config import get_settings
-from app.library.storage import require_space
 from app.db import session_scope
 from app.jobs.downloads import (
     MAX_TRIES_PER_PROVIDER,
@@ -63,10 +62,11 @@ from app.jobs.downloads import (
     search_provider,
 )
 from app.library.owned import find_existing
-from app.models import Track
+from app.library.storage import require_space
 from app.matching.select import rank_candidates
+from app.models import Track
 from app.net import Priority, in_background, make_client, priority_context
-from app.providers.base import FILE_REF, Candidate, StreamSource, TrackQuery, file_ref
+from app.providers.base import FILE_REF, PROVIDER_ID, Candidate, StreamSource, TrackQuery, file_ref
 from app.services import svc
 
 log = logging.getLogger(__name__)
@@ -123,6 +123,7 @@ class Choice:
     path: Path | None = None  # kind "library"
     nd_song_id: str | None = None  # kind "library", once Navidrome has scanned the file
     source: StreamSource | None = None  # upstream that opened last (URL after redirects); renewed when it fails
+    preview_id: str | None = None  # catalog ID of a confirmed match, including fast copies of peer results
     local: Path | None = None  # "full" from a source without plain HTTP audio: the copy the Hub downloaded
     local_type: str | None = None
     heard: bool = False  # the user has listened to it
@@ -205,19 +206,24 @@ async def choose(ref: str, *, background: bool = False, stale: Choice | None = N
     """The pick for `ref`: in memory, remembered or found now. Concurrent callers share one resolution, which
     also survives the caller going away (the next tap finds it ready). `background`: a prefetch, which yields to
     user requests (a user request joining it lifts it). `stale`: this pick did not open, find another."""
-    hit = _choices.get(ref)
+    peer = await file_candidate(ref) if ref.startswith(f"{FILE_REF}:soulseek:") else None
+    if peer and (full_only or not get_settings().cfg.soulseek.flac_after_play):
+        raise ListenError(409, "Сначала скачайте файл Soulseek в библиотеку")
+    key = f"play:{ref}" if peer else ref  # keep the raw Soulseek ref intact for downloads
+    hit = _choices.get(key)
     if hit and hit is not stale and hit.fresh() and _usable(hit) and not (full_only and hit.kind == "preview"):
         hit.at = time.monotonic()
         return hit
-    job = _inflight.get(ref)
+    job = _inflight.get(key)
     if job is None:
         prio = Priority(background)
-        coro = _resolve(ref, probe=background or stale is not None, remembered=stale is None, full_only=full_only)
+        coro = _resolve_peer(ref, peer) if peer else _resolve(
+            ref, probe=background or stale is not None, remembered=stale is None, full_only=full_only)
         job = _Job(asyncio.create_task(coro, context=priority_context(prio)), prio)
-        _inflight[ref] = job
+        _inflight[key] = job
 
-        def done(t: asyncio.Task[Choice], _ref: str = ref) -> None:
-            _inflight.pop(_ref, None)
+        def done(t: asyncio.Task[Choice], lookup: str = key) -> None:
+            _inflight.pop(lookup, None)
             if not t.cancelled():
                 t.exception()  # retrieved here: nobody may be awaiting it any more
 
@@ -225,6 +231,9 @@ async def choose(ref: str, *, background: bool = False, stale: Choice | None = N
     elif not background:
         job.prio.foreground()
     choice = await asyncio.shield(job.task)
+    if peer:
+        _prune()
+        _choices[key] = choice
     if full_only and choice.kind == "preview":
         # A foreground request may have joined an older browser/prefetch resolution.
         return await choose(ref, background=background, stale=choice, full_only=True)
@@ -237,6 +246,41 @@ def _usable(c: Choice) -> bool:
 
 
 MOBILE = "mobile"  # the quality of a stream for a metered network (`light`)
+PLAYBACK_BUDGET_S = 4.6
+FAST_PICK_S = 3.2
+
+
+async def playback_media(ref: str, range_header: str | None, *, ahead: bool = False, quality: str | None = None,
+                         full_only: bool = False) -> Media:
+    if not get_settings().cfg.soulseek.flac_after_play or full_only:
+        return await open_media(ref, range_header, ahead=ahead, quality=quality, full_only=full_only)
+    try:
+        async with asyncio.timeout(PLAYBACK_BUDGET_S):
+            m = await open_media(ref, range_header, ahead=ahead, quality=quality)
+            if m.body is None:
+                return m
+            stream = m.body
+            try:
+                first = await anext(stream, None)
+            except BaseException:
+                if m.close:
+                    await m.close()
+                raise
+            if not first:
+                raise ListenError(503, "Источник не отдал аудио")
+
+            async def with_first_chunk() -> AsyncIterator[bytes]:
+                try:
+                    yield first
+                    async for chunk in stream:
+                        yield chunk
+                finally:
+                    if close := getattr(stream, "aclose", None):
+                        await close()
+
+            return replace(m, body=with_first_chunk())
+    except TimeoutError as e:
+        raise ListenError(503, "Быстрый источник не ответил вовремя. Попробуйте ещё раз.") from e
 
 
 async def open_media(ref: str, range_header: str | None, *, ahead: bool = False, quality: str | None = None,
@@ -250,7 +294,8 @@ async def open_media(ref: str, range_header: str | None, *, ahead: bool = False,
     for retry in (False, True):
         if c.kind == "library":
             assert c.path is not None
-            return await _lighten(c, Media(c, path=c.path), c.path, _library_ident(c.path), ahead) if lite                 else Media(c, path=c.path)
+            media = Media(c, path=c.path, media_type=LOCAL_MEDIA_TYPES.get(c.path.suffix.lower()))
+            return await _lighten(c, media, c.path, _library_ident(c.path), ahead) if lite else media
         if (c.local is not None and c.local.is_file()) or _downloads_only(c):
             await _predownload(c)
             _heard(c)
@@ -416,6 +461,8 @@ async def remember_files(cands: list[Candidate]) -> None:
     """Files the search has just shown (Files tab): each can be listened to and downloaded by its `file_ref`."""
     fresh: list[Choice] = []
     for cand in cands:
+        if not PROVIDER_ID.fullmatch(cand.provider_id):
+            continue
         ref = file_ref(cand.provider, cand.provider_id)
         hit = _choices.get(ref)
         if hit and hit.fresh() and hit.candidate == cand:
@@ -433,7 +480,8 @@ async def file_candidate(ref: str) -> Candidate | None:
     c = _choices.get(ref)
     if c is None or not c.fresh():
         c = await _remembered(ref, library=False)
-    return c.candidate if c is not None else None
+    cand = c.candidate if c is not None else None
+    return cand if cand and PROVIDER_ID.fullmatch(cand.provider_id) and ref == file_ref(cand.provider, cand.provider_id) else None
 
 
 async def open_stream(choice: Choice, range_header: str | None) -> tuple[httpx.Response, StreamSource]:
@@ -616,8 +664,13 @@ async def _resolve(ref: str, *, probe: bool, remembered: bool, full_only: bool =
         return await _resolve_file(ref, probe=probe, remembered=remembered)
     if src == "nd":
         return await _resolve_song(ref, id_)
-    if not (src == "dz" and svc.deezer is not None or src == "hm" and "hitmoz" in svc.providers):
+    if not ((src == "dz" and svc.deezer is not None) or (src == "hm" and "hitmoz" in svc.providers)):
         raise ListenError(400, "Этот трек нельзя послушать")
+    if src == "dz" and get_settings().cfg.soulseek.flac_after_play and not full_only:
+        choice = await _resolve_fast_deezer(ref, id_)
+        _prune()
+        _choices[ref] = choice
+        return choice
     choice = await _remembered(ref) if remembered else None
     if choice is not None and full_only and choice.kind == "preview":
         choice = None
@@ -674,6 +727,86 @@ async def _resolve_song(ref: str, song_id: str) -> Choice:
     choice = Choice(ref, "library", found[1], found[2], found[3], path=path, nd_song_id=song_id)
     _choices[ref] = choice
     return choice
+
+
+async def _resolve_fast_deezer(ref: str, id_: str) -> Choice:
+    assert svc.deezer is not None
+    if not (id_.isascii() and id_.isdigit() and 1 <= len(id_) <= 24):
+        raise ListenError(400, "Некорректный идентификатор трека Deezer")
+    deadline = asyncio.get_running_loop().time() + FAST_PICK_S
+    try:
+        async with asyncio.timeout_at(deadline):
+            async with session_scope() as s:
+                t = await s.scalar(select(Track).where(Track.deezer_track_id == id_).limit(1))
+            if t and (path := get_settings().library_dir / t.path).is_file():
+                return Choice(ref, "library", t.artist, t.title, t.duration_s, path=path, nd_song_id=t.nd_song_id)
+            song = await svc.deezer.get_track(id_)
+    except CatalogNotFound as e:
+        raise ListenError(404, "Трек не найден в каталоге") from e
+    except TimeoutError as e:
+        raise ListenError(503, "Каталог не ответил вовремя") from e
+    except Exception as e:
+        raise ListenError(502, f"Каталог недоступен: {e}") from e
+    q = query_from_track(song)
+    return await _fast_choice(ref, q, deadline, deezer_id=song.id, preview_id=song.id if song.preview_url else None)
+
+
+async def _resolve_peer(ref: str, c: Candidate) -> Choice:
+    q = TrackQuery(artist=c.artist, title=c.title, album=c.album, duration_s=c.duration_s, explicit=c.explicit)
+    return await _fast_choice(f"play:{ref}", q, asyncio.get_running_loop().time() + FAST_PICK_S, match_preview=True)
+
+
+async def _fast_choice(ref: str, q: TrackQuery, deadline: float, *, deezer_id: str | None = None,
+                       preview_id: str | None = None, match_preview: bool = False) -> Choice:
+    from app.jobs.downloads import resolve_catalog_track
+
+    query = {**q.model_dump(), "deezer_track_id": deezer_id}
+    path, nd_id = await _library_file(query)
+    if path:
+        return Choice(ref, "library", q.artist, q.title, q.duration_s, path=path, nd_song_id=nd_id, query=query)
+
+    async def from_provider(p) -> Choice | None:
+        cands = await _search(ref, p, q, [])
+        if not cands:
+            return None
+        c = Choice(ref, "full", q.artist, q.title, q.duration_s or cands[0].duration_s, candidate=cands[0],
+                   alternates=cands[1:], query=query, pquery=q.model_dump(), verified=cands[0].enriched)
+        try:
+            resp, _ = await open_stream(c, PROBE_RANGE)
+            try:
+                if await anext(resp.aiter_bytes(), None):
+                    return c
+            finally:
+                await resp.aclose()
+        except (ListenError, httpx.HTTPError):
+            return None
+        return None
+
+    async def find_preview() -> Choice | None:
+        if (t := await resolve_catalog_track(q)) and t.preview_url:
+            return Choice(ref, "preview", q.artist, q.title, PREVIEW_S, preview_id=t.id, transient=True)
+        return None
+
+    preview = Choice(ref, "preview", q.artist, q.title, PREVIEW_S, preview_id=preview_id, transient=True) if preview_id else None
+    tasks = {asyncio.create_task(from_provider(p)) for p in svc.provider_order(q, for_download=True)
+             if q.artist and q.title and p.name != "soulseek" and getattr(p, "streams", True)}
+    if match_preview and q.artist and q.title:
+        tasks.add(asyncio.create_task(find_preview()))
+    try:
+        for task in asyncio.as_completed(tasks, timeout=max(0, deadline - asyncio.get_running_loop().time())):
+            if result := await task:
+                if result.kind == "full":
+                    return result
+                preview = result
+    except TimeoutError:
+        pass
+    finally:
+        for task in tasks:
+            task.cancel()
+            task.add_done_callback(lambda t: None if t.cancelled() else t.exception())
+    if preview:
+        return preview
+    raise ListenError(503, "Быстрой копии трека сейчас нет")
 
 
 async def _resolve_deezer(ref: str, id_: str, probe: bool, *, full_only: bool = False) -> Choice:
@@ -783,6 +916,8 @@ async def _search_all(ref: str, providers: list, pq: TrackQuery, trouble: list[s
 
 async def _resolve_hitmoz(ref: str, id_: str, probe: bool) -> Choice:
     """hitmoz catalog track (Deezer was unavailable): the ref is the hitmoz song itself."""
+    if not (id_.isascii() and id_.isdigit() and 1 <= len(id_) <= 32):
+        raise ListenError(400, "Некорректный идентификатор трека Hitmo")
     cand = Candidate(provider="hitmoz", provider_id=id_, artist="", title="", page_url=f"/song/{id_}")
     try:
         cand = await svc.providers["hitmoz"].enrich(cand)
@@ -840,7 +975,7 @@ async def _upstream(choice: Choice) -> StreamSource:
             raise ListenError(502, str(e)) from e
     if choice.kind == "preview" and svc.deezer is not None:
         try:
-            url = await svc.deezer.preview_url(split_ref(choice.ref)[1])
+            url = await svc.deezer.preview_url(choice.preview_id or split_ref(choice.ref)[1])
         except Exception as e:
             raise ListenError(502, f"Каталог недоступен: {e}") from e
         if url:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
@@ -43,6 +44,7 @@ class Candidate(BaseModel):
 
 
 FILE_REF = "file"
+PROVIDER_ID = re.compile(r"[a-zA-Z0-9_-]{1,160}\Z")
 
 
 def file_ref(provider: str, provider_id: str) -> str:

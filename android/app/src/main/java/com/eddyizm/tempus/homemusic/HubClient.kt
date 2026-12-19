@@ -273,6 +273,22 @@ object HubClient {
         return supported
     }
 
+    /** The Hub answers right now: two quick attempts, so a single slow response is not «offline». */
+    @JvmStatic
+    @WorkerThread
+    fun answers(): Boolean {
+        val base = try {
+            baseUrl()
+        } catch (e: Exception) {
+            return false
+        }
+        repeat(2) { attempt ->
+            if (reachable(base)) return true
+            if (attempt == 0) Thread.sleep(700)
+        }
+        return false
+    }
+
     private fun reachable(base: String): Boolean = try {
         probeClient.newCall(Request.Builder().url("$base/healthz").build()).execute().use { it.isSuccessful }
     } catch (e: Exception) {

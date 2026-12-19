@@ -1,10 +1,10 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { api } from '../api/client';
 import type { SoulseekStatusOut } from '../api/types';
 import { STANDALONE } from '../lib/embedded';
-import { useSession } from '../lib/session';
+import { profileName, useSession } from '../lib/session';
 import { Icon, type IconName } from '../components/Icon';
-import { PageHeader, Spinner, cx } from '../components/ui';
+import { Button, Field, IconButton, PageHeader, Spinner, cx } from '../components/ui';
 import { useAsync } from '../lib/hooks';
 import { notifyPermission, requestNotifyPermission, type NotifyPermission } from '../lib/notify';
 import { Link } from '../lib/router';
@@ -24,7 +24,10 @@ window.addEventListener('beforeinstallprompt', (e) => {
 });
 
 export function MorePage() {
-  const { me, logout } = useSession();
+  const { me, updateMe, logout } = useSession();
+  const [draft, setDraft] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const name = profileName(me);
   const [perm, setPerm] = useState<NotifyPermission>(notifyPermission);
   const [canInstall, setCanInstall] = useState(!!deferredInstall);
   const smart = useSmartEnabled();
@@ -59,6 +62,19 @@ export function MorePage() {
     if (await confirmDialog({ title: 'Выйти из аккаунта?', okLabel: 'Выйти' })) await logout();
   };
 
+  async function saveName(event: FormEvent) {
+    event.preventDefault();
+    if (draft === null || saving) return;
+    setSaving(true);
+    const updated = await attempt(() => api.updateProfile(draft.trim() || null));
+    setSaving(false);
+    if (updated) {
+      updateMe(updated);
+      setDraft(null);
+      toast('Ник сохранён', 'success');
+    }
+  }
+
   const permText: Record<NotifyPermission, string> = {
     granted: 'Включены',
     denied: 'Запрещены в настройках браузера',
@@ -69,16 +85,30 @@ export function MorePage() {
   return (
     <div>
       <PageHeader title="Ещё" />
-      <div className="mx-4 mb-4 flex items-center gap-3 rounded-xl bg-surface p-4">
-        <span className="flex h-12 w-12 items-center justify-center rounded-full bg-accent text-lg font-bold uppercase text-on-accent">{me.username.slice(0, 1)}</span>
-        <div className="min-w-0 flex-1">
-          <div className="truncate font-semibold">{me.username}</div>
-          <div className="truncate text-xs text-muted">
-            {me.is_admin ? 'Администратор' : 'Пользователь'}
-            {me.email ? ` · ${me.email}` : ''}
-            {me.google_email ? ` · Google: ${me.google_email}` : ''}
+      <div className="mx-4 mb-4 rounded-xl bg-surface p-4">
+        <div className="flex items-center gap-3">
+          <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-accent text-lg font-bold uppercase text-on-accent">{Array.from(name)[0]}</span>
+          <div className="min-w-0 flex-1">
+            <div className="truncate font-semibold">{name}</div>
+            <div className="truncate text-xs text-muted">
+              {me.is_admin ? 'Администратор' : 'Пользователь'}
+              {me.email ? ` · ${me.email}` : ''}
+              {me.google_email ? ` · Google: ${me.google_email}` : ''}
+            </div>
           </div>
+          {draft === null && <IconButton icon="edit" label="Изменить отображаемый ник" onClick={() => setDraft(me.display_name ?? '')} />}
         </div>
+        {draft !== null && <form onSubmit={saveName} className="mt-4 space-y-3">
+          <Field label="Отображаемый ник">
+            <input autoFocus className="input" type="text" value={draft} maxLength={40}
+              onChange={(event) => setDraft(event.target.value)} placeholder={profileName({ ...me, display_name: null })} />
+          </Field>
+          <p className="text-xs text-muted">Логин не меняется. Чтобы вернуть имя по умолчанию, очистите поле.</p>
+          <div className="flex flex-wrap justify-end gap-2">
+            <Button type="button" disabled={saving} onClick={() => setDraft(null)}>Отмена</Button>
+            <Button type="submit" variant="primary" busy={saving}>Сохранить</Button>
+          </div>
+        </form>}
       </div>
 
       <ul className="mx-4 overflow-hidden rounded-xl bg-surface">

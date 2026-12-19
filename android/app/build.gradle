@@ -113,7 +113,8 @@ android {
         // HomeMusic fork: degoogled base (no Google services) + Hub integration.
         homemusic {
             dimension = "default"
-            applicationId = "app.homemusic.selfhost"
+            applicationId = providers.gradleProperty('hmApplicationId')
+                    .getOrElse(homemusicProperties.getProperty('applicationId', 'app.homemusic.selfhost')).trim()
             // Own version line; -PhmVersionCode / -PhmVersionName override it for test builds.
             versionCode Integer.parseInt((project.findProperty('hmVersionCode') ?: '1').toString())
             versionName((project.findProperty('hmVersionName') ?: '1.0.0').toString())

@@ -275,7 +275,7 @@ def username_from_email(email: str | None) -> str:
 
 
 async def google_login(s: AsyncSession, id_token: str, code: str | None, username: str | None, *, nonce: str | None = None
-                       ) -> tuple[User, str, str]:
+                       ) -> tuple[User, str, str, bool]:
     """Sign-in with Google, optionally provisioning a new Navidrome user."""
     settings = get_settings()
     claims = await _google_claims(id_token)
@@ -297,7 +297,7 @@ async def google_login(s: AsyncSession, id_token: str, code: str | None, usernam
             if e.status_code != 401:
                 raise
             raise HTTPException(401, "Пароль аккаунта сменили в Navidrome: войдите паролем и привяжите Google снова") from e
-        return user, token, password
+        return user, token, password, False
     if new_public:
         email = claims.get("email")
         if not email or claims.get("email_verified") not in (True, "true"):
@@ -307,14 +307,14 @@ async def google_login(s: AsyncSession, id_token: str, code: str | None, usernam
         password = secrets.token_urlsafe(24)
         user, token = await _create_account(s, name, password, name)
         user.google_sub, user.google_email = str(claims["sub"]), email
-        return user, token, password
+        return user, token, password, True
     if not code:
         raise HTTPException(409, "Этот Google-аккаунт ещё не привязан. Введите код приглашения, "
                                  "а если аккаунт уже есть — войдите паролем и привяжите Google в настройках")
     password = secrets.token_urlsafe(12)
     user, token = await register(s, code, (username or "").strip() or username_from_email(claims.get("email")),
                                  password, google=claims)
-    return user, token, password
+    return user, token, password, True
 
 
 async def link_google(s: AsyncSession, user: User, id_token: str) -> User:

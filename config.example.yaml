@@ -36,8 +36,12 @@ soulseek:
   min_flac_sample_rate_hz: 0
   max_file_mb: 200
   search_timeout_s: 4  # per search variant (up to 4 variants for a track it lacks)
-  transfer_timeout_s: 90  # includes the peer's queue
+  transfer_timeout_s: 900  # up to 15 minutes per peer, including its queue
+  stall_timeout_s: 0  # optional earlier cutoff without progress; 0 waits out the per-peer limit
   parallel_transfers: 3
+  index_metadata: false  # store encountered metadata/artwork; sample at most one file per 30 minutes
+  flac_upgrades_per_day: 0  # optional daily attempts to replace matching lossy library files; keep originals in backups
+  flac_after_play: false  # play a fast source first, fetch FLAC separately for signed-in listeners
 
 ytdlp:
   # bestaudio without re-encoding (opus/m4a) is playable by Tempus/Navidrome

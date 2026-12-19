@@ -208,7 +208,10 @@ def soulseek_handler(tmp_path, filename: str, media: bytes, *, online: bool = Tr
                 {"filename": filename, "size": len(media), "length": 4},
             ]}])
         if route.startswith("/searches/"):
-            return httpx.Response(204) if request.method == "DELETE" else httpx.Response(200, json={"isComplete": True})
+            return httpx.Response(204) if request.method == "DELETE" else httpx.Response(
+                200, json={"isComplete": True, "endedAt": "2026-01-01T00:00:00Z"})
+        if route == "/users/peer/directory":
+            return httpx.Response(404)
         if route.endswith("/downloads/peer"):
             return httpx.Response(404)
         if route.endswith("/downloads/batches"):
@@ -239,12 +242,15 @@ async def test_soulseek_goes_first_for_library_downloads(env, tmp_path):
                                                     SoulseekCfg(format="any", min_mp3_bitrate_kbps=0), MatchingCfg(),
                                                     client)
         api = env["client"]
-        # the Files tab searches Soulseek only by name: a search there takes seconds
+        # The Files tab lists Soulseek before the HTTP providers.
         files = (await api.get("/api/search/providers", params={"q": "Кино - Группа крови"})).json()["candidates"]
-        assert files and all(c["provider"] != "soulseek" for c in files)
+        assert files and files[0]["provider"] == "soulseek"
         response = await api.get("/api/search/providers", params={"q": "Кино - Группа крови", "provider": "soulseek"})
         candidates = response.json()["candidates"]
         assert len(candidates) == 1 and candidates[0]["title"] == "Группа крови"
+        assert not {"peer", "filename"} & candidates[0]["extra"].keys()
+        preview = await api.get("/api/listen", params={"ref": f"file:soulseek:{candidates[0]['provider_id']}"})
+        assert preview.status_code == 409 and not posted
         response = await api.post("/api/downloads", json={"items": [{"artist": "Кино", "title": "Группа крови"}]})
         assert response.status_code == 200, response.text
         await drain_jobs()
@@ -437,10 +443,14 @@ async def test_provider_search_groups(env):
 
 
 async def test_picked_reupload_gets_catalog_tags(env):
+    from app.listen import remember_files
+    from app.providers.base import Candidate
+
     add_reuploads(env)
     cand = {"provider": "yt_reupload", "provider_id": "r1", "artist": "кино", "title": "группа крови",
             "duration_s": 4, "page_url": "https://yt.test/watch?v=r1",
             "extra": {"reupload": True, "uncensored": True, "original_title": "группа крови – кино (без цензуры)"}}
+    await remember_files([Candidate.model_validate(cand)])
     item = await download_one(env["client"], {"artist": "кино", "title": "группа крови", "candidate": cand})
     assert item["status"] == "done", item
     files = [f.relative_to(env["music"] / "library").as_posix() for f in (env["music"] / "library").rglob("*.mp3")]
@@ -448,6 +458,9 @@ async def test_picked_reupload_gets_catalog_tags(env):
 
 
 async def test_liked_uncensored_file_goes_next_to_the_owned_censored_copy_and_takes_its_like(env):
+    from app.listen import remember_files
+    from app.providers.base import Candidate
+
     c, stars = env["client"], env["state"]["stars"]
     reups = add_reuploads(env)
     r = await c.post("/api/downloads", json={"track_refs": ["dz:100"], "star": True})
@@ -459,6 +472,7 @@ async def test_liked_uncensored_file_goes_next_to_the_owned_censored_copy_and_ta
     cand = {"provider": "yt_reupload", "provider_id": "r1", "artist": "кино", "title": "группа крови",
             "duration_s": 4, "page_url": "https://yt.test/watch?v=r1",
             "extra": {"reupload": True, "uncensored": True}}
+    await remember_files([Candidate.model_validate(cand)])
     r = await c.post("/api/downloads", json={"items": [{"artist": "кино", "title": "группа крови",
                                                         "candidate": cand}], "star": True})
     assert r.status_code == 200, r.text
@@ -481,6 +495,51 @@ async def test_liked_uncensored_file_goes_next_to_the_owned_censored_copy_and_ta
     assert r.json()["already_owned"] == 1
     await drain_jobs()
     assert reups.fetched == 1 and stars == ["nd1"]
+
+
+async def test_download_uses_only_the_provider_candidate_found_by_the_server(env):
+    from app.db import session_scope
+    from app.listen import remember_files
+    from app.models import DownloadItem
+    from app.providers.base import Candidate
+
+    c = env["client"]
+    safe = Candidate(provider="hitmoz", provider_id="71", title="Кино", artist="Кино",
+                     page_url="https://ru.hitmoz.org/song/71", download_url="https://ru.hitmoz.org/get/music/song.mp3")
+    submitted = safe.model_copy(update={"download_url": "https://unapproved.example/song.mp3"})
+    body = {"items": [{"title": safe.title, "artist": safe.artist, "candidate": submitted.model_dump(mode="json")}]}
+    assert (await c.post("/api/downloads", json=body)).status_code == 404
+    await remember_files([safe])
+    assert (await c.post("/api/downloads", json=body)).status_code == 200
+    [item] = (await c.get("/api/downloads")).json()
+    async with session_scope() as s:
+        stored = await s.get(DownloadItem, item["id"])
+        assert stored.query_json["candidate_verified"] is True
+        assert stored.chosen_candidate_json["download_url"] == safe.download_url
+
+
+def test_manual_music_urls_accept_only_supported_sources():
+    from fastapi import HTTPException
+
+    from app.api.downloads import parse_track_url
+    from app.providers.base import TrackQuery
+
+    q = TrackQuery(title="Трек", artist="Артист")
+    for url, provider in (("https://youtu.be/abc123def45", "ytdlp"), ("https://soundcloud.com/artist/track", "soundcloud"),
+                          ("https://ru.hitmoz.org/song/123", "hitmoz"), ("https://rus.hitmos.fm/song/123", "hitmos_fm")):
+        assert parse_track_url(url, q).provider == provider
+    for url in ("https://music.example/song/123", "https://soundcloud.com.example/artist/track", "https://youtube.com:8080/watch?v=abc123def45"):
+        with pytest.raises(HTTPException) as exc:
+            parse_track_url(url, q)
+        assert exc.value.status_code == 400
+
+
+async def test_unrecognized_hitmo_track_id_is_rejected_without_provider_request():
+    from app.listen import ListenError, _resolve_hitmoz
+
+    with pytest.raises(ListenError) as exc:
+        await _resolve_hitmoz("hm:not-a-track-id", "not-a-track-id", probe=False)
+    assert exc.value.status == 400
 
 
 async def test_no_catalog_record_needs_review_then_pick(env):

@@ -98,7 +98,9 @@ def background_slots() -> int:
 # a queued job a worker may take now: urgent, or background while a background slot is free
 _CLAIMABLE = (
     "status='queued' AND (priority >= 0 OR "
-    "(SELECT COUNT(*) FROM jobs WHERE status='running' AND priority < 0) < :bg)"
+    "(SELECT COUNT(*) FROM jobs WHERE status='running' AND priority < 0) < :bg) "
+    "AND (kind NOT IN ('playback_flac','soulseek_upgrades') OR "
+    "NOT EXISTS (SELECT 1 FROM jobs AS active WHERE active.status='running' AND active.kind=jobs.kind))"
 )
 
 

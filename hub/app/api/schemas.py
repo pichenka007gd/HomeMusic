@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import date, datetime
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, Field, StringConstraints, model_validator
+from pydantic import BaseModel, Field, StringConstraints, field_validator, model_validator
 
 from app.catalog.models import CatalogAlbum, CatalogArtist, CatalogTrack
 from app.providers.base import Candidate
@@ -29,11 +29,23 @@ class LoginIn(BaseModel):
 class MeOut(BaseModel):
     id: int
     username: str
+    display_name: str | None = None
     is_admin: bool
     public_music_url: str = ""
     public_hub_url: str = ""  # for links that leave the Hub (an invite: where to get the app)
     google_email: str | None = None  # the linked Google account (sign-in with Google in the app)
     email: str | None = None  # the email the account registered with (sign-in by it, too)
+
+
+class ProfileIn(BaseModel):
+    display_name: Annotated[str, StringConstraints(strip_whitespace=True, max_length=40)] | None
+
+    @field_validator("display_name")
+    @classmethod
+    def check_name(cls, value: str | None) -> str | None:
+        if value and not value.isprintable():
+            raise ValueError("Ник должен быть в одну строку без управляющих символов")
+        return value or None
 
 
 class AuthOptionsOut(BaseModel):
@@ -340,6 +352,7 @@ class SearchTracksOut(BaseModel):
 class ProviderSearchOut(BaseModel):
     candidates: list[Candidate] = []
     errors: list[str] = []
+    indexed: list[Candidate] = []  # metadata only: no current peer or download handle
 
 
 # --- downloads -----------------------------------------------------------------------------
@@ -762,7 +775,7 @@ class HealthOut(BaseModel):
 
 # --- listening data (MIXES.md 3.2) -------------------------------------------------------------------------------
 
-PlayKind = Literal["start", "progress", "interrupted", "error", "skip", "finish", "like", "unlike", "dislike", "undislike"]
+PlayKind = Literal["start", "progress", "interrupted", "error", "skip", "finish", "like", "unlike", "dislike", "undislike", "download"]
 # where in the interface a wave or a list was launched (INSIGHTS.md 6.3, 6.5): a code, unknown ones are kept as sent
 ORIGIN_PATTERN = r"^[a-z][a-z0-9_]*$"
 

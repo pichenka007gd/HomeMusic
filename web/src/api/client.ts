@@ -76,7 +76,7 @@ import type {
 
 export class ApiError extends Error {
   readonly status: number;
-  constructor(status: number, message: string) {
+  constructor(status: number, message: string, readonly retryAt?: number) {
     super(message);
     this.status = status;
     this.name = 'ApiError';
@@ -85,6 +85,7 @@ export class ApiError extends Error {
 
 /** Fired when the server answers 401: the app switches to the login screen. */
 export const UNAUTHORIZED_EVENT = 'hm:unauthorized';
+export const DAILY_QUOTA_EVENT = 'hm:daily-quota';
 
 function onUnauthorized(path: string) {
   if (!/^\/api\/auth\/(login|register|email\/|google\/web)/.test(path)) window.dispatchEvent(new Event(UNAUTHORIZED_EVENT));
@@ -115,7 +116,12 @@ async function errorFromResponse(res: Response): Promise<ApiError> {
   } catch {
     /* not JSON */
   }
-  return new ApiError(res.status, detailToMessage(detail, res.status));
+  const retry = Number(res.headers.get('Retry-After'));
+  const error = new ApiError(res.status, detailToMessage(detail, res.status), retry > 0 ? Date.now() + retry * 1000 : undefined);
+  if (res.status === 429 && res.headers.get('X-HomeMusic-Quota') === 'day') {
+    window.dispatchEvent(new CustomEvent(DAILY_QUOTA_EVENT, { detail: error }));
+  }
+  return error;
 }
 
 type Query = Record<string, string | number | boolean | null | undefined>;
@@ -236,6 +242,7 @@ export const api = {
   login: (body: LoginIn) => request<MeOut>('POST', '/api/auth/login', { json: body }),
   logout: () => request<OkOut>('POST', '/api/auth/logout'),
   me: (signal?: AbortSignal) => request<MeOut>('GET', '/api/auth/me', { signal }),
+  updateProfile: (display_name: string | null) => request<MeOut>('PATCH', '/api/auth/me', { json: { display_name } }),
   register: (body: RegisterIn) => request<MeOut>('POST', '/api/auth/register', { json: body }),
   authOptions: (signal?: AbortSignal) => request<AuthOptionsOut>('GET', '/api/auth/options', { signal }),
   googleNonce: (signal: AbortSignal) => request<{ nonce: string }>('POST', '/api/auth/google/web/nonce', { signal }),
@@ -265,6 +272,8 @@ export const api = {
   /** `group`: only the regular sources, or only re-uploads by small channels (slower). */
   searchProviders: (q: string, signal?: AbortSignal, group?: 'sources' | 'reuploads') =>
     cachedGet<ProviderSearchOut>(withQuery('/api/search/providers', { q, group }), signal),
+  searchSoulseek: (q: string, signal?: AbortSignal) =>
+    cachedGet<ProviderSearchOut>(withQuery('/api/search/providers', { q, provider: 'soulseek' }), signal),
   artist: (ref: string, signal?: AbortSignal, fresh = false) =>
     cachedGet<ArtistPageOut>(`/api/catalog/artist/${enc(ref)}`, signal, fresh),
   album: (ref: string, signal?: AbortSignal, fresh = false) =>

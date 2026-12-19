@@ -19,7 +19,9 @@ public class NetworkUtil {
                 NetworkCapabilities capabilities = connectivityManager.getNetworkCapabilities(network);
 
                 if (capabilities != null) {
-                    return !capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) || !capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED);
+                    // NET_CAPABILITY_VALIDATED stays false behind a VPN or a captive portal while the server is
+                    // perfectly reachable, and then likes were never sent and the offline strip stuck.
+                    return !capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET);
                 }
             }
         }

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from urllib.parse import parse_qs, urlsplit
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import delete, func, select, update
@@ -12,13 +13,14 @@ from app import listen
 from app.api.schemas import DownloadBatchOut, DownloadIn, DownloadItemOut, DownloadTrackIn, RetryIn
 from app.auth import current_user, user_navidrome
 from app.catalog.models import split_ref
+from app.config import get_settings
 from app.db import get_session
 from app.events import bus
 from app.jobs.downloads import create_items, item_links, item_out, item_ref
 from app.jobs.queue import enqueue, notify
 from app.library.owned import ACTIVE_STATUSES, find_existing, quiet
 from app.models import DownloadBatch, DownloadItem, Job, PendingPlaylistAdd, User
-from app.providers.base import Candidate, TrackQuery, file_ref
+from app.providers.base import PROVIDER_ID, Candidate, TrackQuery, file_ref
 from app.services import svc
 
 router = APIRouter(prefix="/api/downloads", tags=["downloads"])
@@ -84,6 +86,18 @@ async def join_active(s: AsyncSession, user: User, refs: list[str], *, star: boo
 async def create_batch(
     s: AsyncSession, user: User, body: DownloadIn, *, origin: str, title: str | None = None
 ) -> DownloadBatchOut:
+    if not user.is_admin and len(body.items) + len(body.track_refs) > 100:
+        raise HTTPException(422, "Не более 100 треков за запрос")
+    items = []
+    for item in body.items:
+        if supplied := item.candidate:
+            if supplied.provider not in svc.providers or not PROVIDER_ID.fullmatch(supplied.provider_id):
+                raise HTTPException(422, "Некорректный идентификатор файла")
+            known = await listen.file_candidate(file_ref(supplied.provider, supplied.provider_id))
+            if known is None:
+                raise HTTPException(404, "Вариант устарел: повторите поиск файла")
+            item = item.model_copy(update={"candidate": known})
+        items.append(item)
     favorite_events = {}
     if body.favorite_event_id:
         from app.api.schemas import FavoriteTarget
@@ -114,7 +128,6 @@ async def create_batch(
     joined = set() if body.force else await join_active(s, user, track_refs, star=body.star,
                                                         favorite_event_id=body.favorite_event_id)
     track_refs = [r for r in track_refs if r not in joined]
-    items = list(body.items)
     # a provider's file listened to in the player (Files tab of the search): the file itself, as if picked there
     for ref in [r for r in track_refs if listen.is_file_ref(r)]:
         c = await listen.file_candidate(ref)
@@ -213,28 +226,53 @@ async def get_item(item_id: int, user: User = Depends(current_user), s: AsyncSes
     return out
 
 
-HITMOZ_SONG = re.compile(r"https?://[^/]*hitm[a-z]*\.[a-z]+/song/(\d+)", re.I)
-HITMOS_FM_SONG = re.compile(r"https?://[^/]*hitmos\.fm/song/([\w-]+)", re.I)
-YOUTUBE = re.compile(r"(?:youtube\.com/(?:watch\?v=|shorts/)|youtu\.be/|music\.youtube\.com/watch\?v=)([\w-]{11})", re.I)
-SOUNDCLOUD = re.compile(r"^https?://(?:www\.|m\.)?soundcloud\.com/([\w-]+/[\w-]+)/?(?:[?#].*)?$", re.I)
+HITMOZ_SONG = re.compile(r"/song/([0-9]{1,32})/?")
+HITMOS_FM_SONG = re.compile(r"/song/([a-zA-Z0-9_-]{1,160})/?")
+YOUTUBE_ID = re.compile(r"[a-zA-Z0-9_-]{11}")
+SOUNDCLOUD_TRACK = re.compile(r"/([a-zA-Z0-9_-]{1,70}/[a-zA-Z0-9_-]{1,70})/?")
+
+
+def parse_track_url(url: str, q: TrackQuery) -> Candidate:
+    error = HTTPException(400, "Ссылка не поддерживается: нужна страница трека Hitmo, hitmos.fm, YouTube или SoundCloud")
+    url = url.strip()
+    if len(url) > 2048 or any(ch.isspace() or not ch.isprintable() or ch == "\\" for ch in url):
+        raise error
+    try:
+        link = urlsplit(url)
+        if (link.scheme not in ("http", "https") or not link.hostname or link.username is not None
+                or link.password is not None or link.port not in (None, 443 if link.scheme == "https" else 80)):
+            raise error
+    except ValueError:
+        raise error from None
+    host, path = link.hostname, link.path
+    cfg = get_settings().cfg
+    hitmos = {"hitmos.fm", "www.hitmos.fm", *map(str.lower, cfg.hitmos_fm.domains)}
+    hitmoz = {"hitmoz.org", "hitmox.net", "hitmotop.com", "hitmos.me", *map(str.lower, cfg.hitmoz.domains)}
+    if host in hitmos and (match := HITMOS_FM_SONG.fullmatch(path)):
+        provider, ident, page = "hitmos_fm", match[1], f"https://{host}/song/{match[1]}"
+    elif host in hitmoz and (match := HITMOZ_SONG.fullmatch(path)):
+        provider, ident, page = "hitmoz", match[1], f"https://{host}/song/{match[1]}"
+    elif host in {"youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com", "youtu.be"}:
+        if host == "youtu.be":
+            ident = path.strip("/")
+        elif path == "/watch":
+            ident = parse_qs(link.query).get("v", [""])[0]
+        elif path.startswith("/shorts/"):
+            ident = path.removeprefix("/shorts/").rstrip("/")
+        else:
+            raise error
+        if not YOUTUBE_ID.fullmatch(ident):
+            raise error
+        provider, page = "ytdlp", f"https://www.youtube.com/watch?v={ident}"
+    elif host in {"soundcloud.com", "www.soundcloud.com", "m.soundcloud.com"} and (match := SOUNDCLOUD_TRACK.fullmatch(path)):
+        provider, ident, page = "soundcloud", match[1].replace("/", "-"), f"https://soundcloud.com/{match[1]}"
+    else:
+        raise error
+    return Candidate(provider=provider, provider_id=ident, artist=q.artist, title=q.title, page_url=page)
 
 
 async def candidate_from_url(url: str, q: TrackQuery) -> Candidate:
-    url = url.strip()
-    if m := HITMOS_FM_SONG.search(url):
-        cand = Candidate(provider="hitmos_fm", provider_id=m.group(1), artist=q.artist, title=q.title, page_url=url)
-    elif m := HITMOZ_SONG.search(url):
-        cand = Candidate(provider="hitmoz", provider_id=m.group(1), artist=q.artist, title=q.title, page_url=url)
-    elif m := YOUTUBE.search(url):
-        cand = Candidate(provider="ytdlp", provider_id=m.group(1), artist=q.artist, title=q.title,
-                         page_url=f"https://www.youtube.com/watch?v={m.group(1)}")
-    elif m := SOUNDCLOUD.search(url):
-        # the numeric track id comes with `enrich`; the id is a part of the downloaded file's name
-        cand = Candidate(provider="soundcloud", provider_id=m.group(1).replace("/", "-"), artist=q.artist, title=q.title,
-                         page_url=f"https://soundcloud.com/{m.group(1)}")
-    else:
-        raise HTTPException(400, "Ссылка не поддерживается: нужна страница трека hitmoz / hitmos.fm, YouTube "
-                                 "или SoundCloud")
+    cand = parse_track_url(url, q)
     provider = svc.providers.get(cand.provider)
     if provider is None:
         raise HTTPException(400, "Источник отключён")
@@ -254,7 +292,7 @@ async def candidate_from_url(url: str, q: TrackQuery) -> Candidate:
     except HTTPException:
         raise
     except Exception as e:
-        raise HTTPException(502, f"Не удалось открыть ссылку: {e}") from e
+        raise HTTPException(502, "Не удалось открыть ссылку у музыкального сервиса") from e
     if cand.provider not in ("ytdlp", "soundcloud") and not enriched.download_url:
         raise HTTPException(400, "На странице не нашлась ссылка на файл")
     return enriched
@@ -276,6 +314,7 @@ async def retry(item_id: int, body: RetryIn, user: User = Depends(current_user),
         item.chosen_candidate_json = (await candidate_from_url(body.url, q)).model_dump(mode="json")
     else:
         item.chosen_candidate_json = None
+    item.query_json = {**item.query_json, "candidate_verified": item.chosen_candidate_json is not None}
     item.status = "queued"
     item.error = None
     item.progress = 0

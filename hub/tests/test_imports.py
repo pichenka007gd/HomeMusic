@@ -238,6 +238,33 @@ async def test_spotify_export_preview_and_economy_import_preserve_playlist_order
     assert (await client.post(f"/api/imports/{imp['id']}/sync")).status_code == 409
 
 
+async def test_spotify_import_quota_survives_delete_and_is_independent_of_yandex(env):
+    import json
+    from datetime import timedelta
+
+    from sqlalchemy import update
+
+    from app.db import session_scope
+    from app.models import User, utcnow
+
+    c = env["client"]
+    data = {"tracks": [{"artist": GOROD["artist"], "track": GOROD["title"], "uri": "spotify:track:AB2"}]}
+    files = {"files": ("YourLibrary.json", json.dumps(data), "application/json")}
+    invalid = {"files": ("YourLibrary.json", "invalid", "application/json")}
+    assert (await c.post("/api/imports/spotify", files=invalid)).status_code == 400
+    results = await asyncio.gather(*(c.post("/api/imports/spotify", files=files) for _ in range(2)))
+    assert sorted(r.status_code for r in results) == [200, 429]
+    accepted = next(r for r in results if r.status_code == 200)
+    limited = next(r for r in results if r.status_code == 429)
+    assert 0 < int(limited.headers["Retry-After"]) <= 7 * 86400
+    assert (await c.delete(f"/api/imports/{accepted.json()['id']}")).status_code == 200
+    assert (await c.post("/api/imports/spotify", files=files)).status_code == 429
+    assert (await c.post("/api/imports", json={"method": "token", "token": "test"})).status_code == 200
+    async with session_scope() as s:
+        await s.execute(update(User).values(spotify_import_at=utcnow() - timedelta(days=7)))
+    assert (await c.post("/api/imports/spotify", files=files)).status_code == 200
+
+
 async def test_preview_counts_what_the_library_has(env):
     c = env["client"]
     imp = await prepared(c)

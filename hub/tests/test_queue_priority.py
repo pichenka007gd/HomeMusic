@@ -52,6 +52,15 @@ async def test_background_work_leaves_a_worker_for_the_user(db):
     assert await _claimed() == "listen"
 
 
+async def test_one_long_flac_wait_does_not_consume_all_workers(db):
+    await _add("playback_flac", -15)
+    await _add("playback_flac", -15)
+    await _add("import_resolve", -20)
+    assert [await _claimed() for _ in range(3)] == ["playback_flac", "import_resolve", None]
+    await _add("download_item")
+    assert await _claimed() == "download_item"
+
+
 async def test_background_job_runs_with_background_network_priority(db):
     from app.net import in_background
 

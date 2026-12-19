@@ -38,6 +38,10 @@ object HomeMusic {
     private var pendingRoute: String? = null
     private var batteryAsked = false
 
+    /** Bumped on every «unreachable», so a late recheck cannot hide a newer banner. */
+    @Volatile
+    private var unreachableToken = 0
+
     /** Tempus asks about battery optimization right at start; HomeMusic waits until the server has answered, so
      * the question never lands on top of «Нет связи с сервером» (see [onServerAnswered]). */
     @JvmStatic
@@ -50,11 +54,21 @@ object HomeMusic {
         val strip = activity.bind?.offlineModeTextView ?: return
         strip.setText(R.string.homemusic_server_offline)
         strip.visibility = View.VISIBLE
+        // One slow ping (TLS through the public address, a network handover) must not leave the banner up
+        // until the next onResume: ask the Hub's health endpoint again and hide it as soon as it answers.
+        val token = ++unreachableToken
+        io.execute {
+            val answers = HubClient.answers()
+            main.post {
+                if (token == unreachableToken && answers) onServerAnswered(activity)
+            }
+        }
     }
 
     @JvmStatic
     fun onServerAnswered(activity: MainActivity) {
         if (!HubConfig.isEnabled()) return
+        unreachableToken++
         activity.bind?.offlineModeTextView?.let { strip ->
             if (strip.text == activity.getString(R.string.homemusic_server_offline)) {
                 strip.setText(R.string.activity_info_offline_mode)

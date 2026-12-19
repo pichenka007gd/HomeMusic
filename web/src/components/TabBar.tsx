@@ -19,7 +19,7 @@ const TABS: Array<{ id: Tab; to: string; label: string; icon: IconName }> = [
 /** The tab a route's own tab shows under: the assistant lives in «Ещё» of a browser. */
 const shownTab = (t: Tab | null): Tab | null => (t && !TABS.some((x) => x.id === t) ? 'more' : t);
 
-export function TabBar({ active: routeTab, last }: { active: Tab | null; last: Partial<Record<Tab, string>> }) {
+export function TabBar({ active: routeTab, last, guest = false }: { active: Tab | null; last: Partial<Record<Tab, string>>; guest?: boolean }) {
   const activeDownloads = useActiveDownloads();
   if (EMBEDDED) return null; // the Android app shows its own navigation
   const active = shownTab(routeTab);
@@ -27,7 +27,7 @@ export function TabBar({ active: routeTab, last }: { active: Tab | null; last: P
   return (
     <nav className="pb-safe fixed inset-x-0 bottom-0 z-30 border-t border-line bg-[#0b0b0b]/95 backdrop-blur" aria-label="Разделы">
       <ul className="mx-auto flex max-w-2xl">
-        {TABS.map((t) => {
+        {TABS.filter((t) => !guest || t.id === 'home' || t.id === 'search' || t.id === 'library').map((t) => {
           const on = active === t.id;
           return (
             <li key={t.id} className="flex-1">

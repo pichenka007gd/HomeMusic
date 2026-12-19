@@ -11,6 +11,8 @@ from starlette.background import BackgroundTask
 from app import listen
 from app.api.schemas import ListenOut, ListenPrefetchIn, ListenPrefetchOut
 from app.auth import current_user
+from app.config import get_settings
+from app.jobs.playback_flac import request as request_flac
 from app.models import User
 
 router = APIRouter(prefix="/api/listen", tags=["listen"])
@@ -29,7 +31,7 @@ async def resolve(ref: str, user: User = Depends(current_user)):
     c = await _choose(ref)
     cand = c.candidate
     return ListenOut(
-        ref=c.ref,
+        ref=ref,
         kind=c.kind,
         artist=c.artist,
         title=c.title,
@@ -38,7 +40,7 @@ async def resolve(ref: str, user: User = Depends(current_user)):
         bitrate_kbps=cand.bitrate_kbps if cand else None,
         page_url=cand.page_url if cand else None,
         nd_song_id=c.nd_song_id,
-        stream_url=f"/api/listen/stream?ref={quote(c.ref, safe='')}",
+        stream_url=f"/api/listen/stream?ref={quote(ref, safe='')}",
     )
 
 
@@ -59,8 +61,10 @@ async def stream(ref: str, request: Request, q: str | None = None, full: bool = 
     # the app loads the next tracks of its queue ahead (`X-HomeMusic-Prefetch`): that is no listen yet, its
     # `start` event is (app/api/plays.py), and its server copy waits for those of played tracks
     ahead = request.headers.get("x-homemusic-prefetch") == "1"
+    if get_settings().cfg.soulseek.flac_after_play and not (ahead or full) and (not rng or rng.startswith("bytes=0-")):
+        listen._spawn(request_flac(user.id, ref), background=True)
     try:
-        m = await listen.open_media(ref, rng or None, ahead=ahead, quality=q, full_only=full)
+        m = await listen.playback_media(ref, rng or None, ahead=ahead, quality=q, full_only=full)
     except listen.ListenError as e:
         raise HTTPException(e.status, str(e)) from e
     if m.choice.kind == "full" and not ahead and (not rng or rng.startswith("bytes=0-")):

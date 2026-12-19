@@ -57,6 +57,10 @@ function sourceTitle(imp: ImportOut): string {
 
 // --- the list of imports + a new one ---------------------------------------------------------------
 
+function ImportLimit() {
+  return <span className="ml-2 shrink-0 rounded-full bg-accent/10 px-2.5 py-1 text-xs font-medium text-accent">1 импорт в неделю</span>;
+}
+
 export function ImportsPage() {
   const res = useAsync((s) => api.imports(s), []);
   useHubEvent('import', () => res.reload(true));
@@ -106,7 +110,7 @@ export function ImportsPage() {
         </ul>
       ) : null}
 
-      <SectionTitle>Из Яндекс Музыки</SectionTitle>
+      <SectionTitle right={<ImportLimit />}>Из Яндекс Музыки</SectionTitle>
       <div className="card mx-4 space-y-3 p-4">
         <p className="text-sm text-muted">«Мне нравится», плейлисты (и закрытые), любимые альбомы и исполнители. Подписка Плюс не нужна.</p>
         <Button variant="primary" block icon="lock" busy={busy === 'device'} disabled={!!busy} onClick={() => start('device')}>
@@ -134,7 +138,7 @@ export function ImportsPage() {
         </div>
       </details>
       <section className="pb-4">
-        <SectionTitle>Из Spotify</SectionTitle>
+        <SectionTitle right={<ImportLimit />}>Из Spotify</SectionTitle>
         <div className="card mx-4 space-y-3 p-4">
           <p className="text-sm text-muted">Скачайте данные аккаунта Spotify и выберите файлы Playlist*.json или YourLibrary.json из архива.</p>
           <input ref={spotifyFile} type="file" accept=".json,application/json" multiple hidden onChange={(event) => {

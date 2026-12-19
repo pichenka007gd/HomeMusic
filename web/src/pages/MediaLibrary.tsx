@@ -47,7 +47,7 @@ export function AlbumRow({ title, albums, rowKey, more }: { title: string; album
 }
 
 /** An artist of the library: a tap opens it; `radio` — a tap starts the wave by the artist («Радиостанции»). */
-export function NdArtistBubble({ artist, radio = false }: { artist: NdArtistOut; radio?: boolean }) {
+export function NdArtistBubble({ artist, radio = false, onRadio }: { artist: NdArtistOut; radio?: boolean; onRadio?: (artist: NdArtistOut) => void }) {
   const { starting } = useWave();
   const body = (
     <>
@@ -65,7 +65,10 @@ export function NdArtistBubble({ artist, radio = false }: { artist: NdArtistOut;
   const cls = 'flex w-28 shrink-0 flex-col items-center gap-2 text-center';
   if (radio && canWave())
     return (
-      <button type="button" className={cls} aria-label={`Радио: ${artist.name}`} onClick={() => void startWave({ nd_artist_id: artist.id }, 'radio')}>
+      <button type="button" className={cls} aria-label={`Радио: ${artist.name}`} onClick={() => {
+        if (onRadio) onRadio(artist);
+        else void startWave({ nd_artist_id: artist.id }, 'radio');
+      }}>
         {body}
       </button>
     );
@@ -181,12 +184,12 @@ export function LikedPage() {
   );
 }
 
-export function ArtistRow({ artists, rowKey, radio }: { artists: NdArtistOut[]; rowKey: string; radio?: boolean }) {
+export function ArtistRow({ artists, rowKey, radio, onRadio }: { artists: NdArtistOut[]; rowKey: string; radio?: boolean; onRadio?: (artist: NdArtistOut) => void }) {
   const row = useRememberScrollX(rowKey);
   return (
     <div ref={row} className="no-scrollbar flex gap-3 overflow-x-auto px-4 pb-1">
       {artists.map((a) => (
-        <NdArtistBubble key={a.id} artist={a} radio={radio} />
+        <NdArtistBubble key={a.id} artist={a} radio={radio} onRadio={onRadio} />
       ))}
     </div>
   );

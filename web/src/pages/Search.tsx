@@ -282,16 +282,26 @@ function useMoreTracks(q: string, first: SearchOut | undefined) {
 
 function CatalogResults({ q }: { q: string }) {
   const res = useAsync((s) => api.search(q, s).then((out) => ({ q, out })), [q]);
+  const peer = useAsync((s) => api.searchSoulseek(q, s).then((out) => ({ q, out })), [q], q.length >= 3);
+  const peerData = peer.data?.q === q ? peer.data.out : undefined;
+  const peerShown = peerData?.candidates.filter((c, i, all) => all.findIndex((other) =>
+    other.artist === c.artist && other.title === c.title && other.album === c.album) === i).slice(0, 5) ?? [];
+  const peerSection = peerData && (peerData.candidates.length > 0 || (peerData.indexed?.length ?? 0) > 0 || peerData.errors.length > 0) && (
+    <section aria-label="Soulseek">
+      <SectionTitle>Soulseek</SectionTitle>
+      <FileResults res={{ data: { ...peerData, candidates: peerShown }, loading: false, error: undefined, reload: peer.reload }} skeleton={0} empty={null} />
+    </section>
+  );
   const fresh = res.data?.q === q ? res.data.out : peekCache<SearchOut>(withQuery('/api/search', { q }));
   // while a new search loads, the results of the previous one stay on screen
   const [dataQ, data] = fresh ? [q, fresh] : res.data ? [res.data.q, res.data.out] : [q, undefined];
   const more = useMoreTracks(dataQ, data);
   const artistsRow = useRememberScrollX(`search:${q}:artists`);
   const albumsRow = useRememberScrollX(`search:${q}:albums`);
-  if (res.loading && !data) return <SkeletonRows n={8} />;
-  if (res.error) return <ErrorState text={res.error} onRetry={() => res.reload()} />;
-  if (!data) return null;
-  const empty = !data.library.length && !data.artists.length && !data.albums.length && !data.tracks.length;
+  if (res.loading && !data) return <>{peerSection}<SkeletonRows n={8} /></>;
+  if (res.error) return <>{peerSection}<ErrorState text={res.error} onRetry={() => res.reload()} /></>;
+  if (!data) return peerSection || null;
+  const empty = !peer.loading && !peerSection && !data.library.length && !data.artists.length && !data.albums.length && !data.tracks.length;
   return (
     <div className="pb-4">
       {data.errors.length > 0 && (
@@ -309,6 +319,8 @@ function CatalogResults({ q }: { q: string }) {
           ))}
         </section>
       )}
+
+      {peerSection}
 
       {data.artists.length > 0 && (
         <section aria-label="Исполнители">
@@ -397,7 +409,7 @@ function ProviderResults({ q }: { q: string }) {
   const res = useAsync<ProviderSearchOut>((s) => api.searchProviders(q, s, 'sources'), [q]);
   return (
     <div className="pb-4">
-      <p className="px-4 pt-1 text-xs text-muted">Сырые файлы из hitmoz, hitmos.fm и YouTube. Выберите конкретный файл, если автоматический выбор не подходит; ▷ — послушать его до скачивания.</p>
+      <p className="px-4 pt-1 text-xs text-muted">Soulseek, Hitmo и YouTube. Если доступна быстрая копия трека, FLAC не задерживает воспроизведение.</p>
       <FileResults res={res} skeleton={6} empty={<Empty icon="search" title="Файлы не найдены" />} />
     </div>
   );
@@ -416,7 +428,7 @@ function ReuploadResults({ q }: { q: string }) {
   );
 }
 
-function FileResults({ res, skeleton, empty }: { res: AsyncState<ProviderSearchOut>; skeleton: number; empty: ReactNode }) {
+function FileResults({ res, skeleton, empty }: { res: Omit<AsyncState<ProviderSearchOut>, 'setData'>; skeleton: number; empty: ReactNode }) {
   const [queued, setQueued] = useState<Record<string, 'busy' | 'done'>>({});
 
   const download = async (c: Candidate) => {
@@ -436,6 +448,7 @@ function FileResults({ res, skeleton, empty }: { res: AsyncState<ProviderSearchO
   if (res.error) return <ErrorState text={res.error} onRetry={() => res.reload()} />;
   const data = res.data;
   if (!data) return null;
+  const playable = data.candidates.filter((c) => c.provider !== 'soulseek');
   return (
     <>
       {data.errors.length > 0 && (
@@ -443,13 +456,21 @@ function FileResults({ res, skeleton, empty }: { res: AsyncState<ProviderSearchO
           <Notice>{data.errors.join('. ')}</Notice>
         </div>
       )}
-      {!data.candidates.length && empty}
+      {!data.candidates.length && !data.indexed?.length && empty}
+      {!!data.indexed?.length && (
+        <>
+          <p className="px-4 pt-2 text-xs text-muted">Из индекса. Сейчас эти файлы не найдены у пиров.</p>
+          <ul className="divide-y divide-line/60">
+            {data.indexed.map((c) => <li key={c.provider_id}><CandidateRow c={c} /></li>)}
+          </ul>
+        </>
+      )}
       <ul className="divide-y divide-line/60">
         {data.candidates.map((c) => {
           const key = `${c.provider}:${c.provider_id}`;
           return (
             <li key={key}>
-              <CandidateRow c={c} queue={data.candidates} action={<FileAction c={c} st={queued[key]} onDownload={() => download(c)} />} />
+              <CandidateRow c={c} queue={c.provider === 'soulseek' ? (c.extra?.play_fast ? [c] : undefined) : playable} action={<FileAction c={c} st={queued[key]} onDownload={() => download(c)} />} />
             </li>
           );
         })}
@@ -469,7 +490,7 @@ function FileAction({ c, st, onDownload }: { c: Candidate; st?: 'busy' | 'done';
     );
   return (
     <Button small icon="download" busy={st === 'busy'} onClick={onDownload}>
-      Скачать этот файл
+      {c.provider === 'soulseek' && c.extra?.format === 'flac' ? 'Скачать FLAC' : 'Скачать этот файл'}
     </Button>
   );
 }

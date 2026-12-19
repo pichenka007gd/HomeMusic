@@ -233,15 +233,11 @@ export function LoginPage({ onLogin, guest }: { onLogin: (me: MeOut) => void; gu
             </button>
           )}
         </div>
-        <p className="mt-2 text-center text-xs text-dim">
-          {mode === 'login'
-            ? emailSignup
-              ? 'Аккаунт создаётся по почте или по приглашению администратора. Те же имя и пароль подходят для плеера.'
-              : 'Аккаунт создаётся по приглашению: код даёт администратор. Те же имя и пароль подходят для плеера.'
-            : awaitingLetter
+        {mode !== 'login' && <p className="mt-2 text-center text-xs text-dim">
+          {awaitingLetter
               ? 'Пришлём на почту код из 6 цифр: он подтвердит, что адрес ваш.'
               : 'Имя — латиницей или по-русски, без пробелов; пароль — не короче 6 символов.'}
-        </p>
+        </p>}
       </div>
     </div>
   );

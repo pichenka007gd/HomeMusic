@@ -28,6 +28,8 @@ _QUALITY_SUFFIX = re.compile(
     rf"\s*[\[(]\s*(?:{_QUALITY}(?:[\s/,;-]+{_QUALITY})*|(?:16|24|32)[-_/](?:44[.,]1|48|88[.,]2|96|192))\s*[\])]\s*$",
     re.I,
 )
+_COUNTRY_SUFFIX = re.compile(r"\s*\([A-Z]{2,3}\)\s*$")
+_BONUS_SUFFIX = re.compile(r"\s*[\[(]\s*(?:bonus|бонус)\s*[\])]\s*$", re.I)
 _VERSION_SUFFIX = re.compile(
     r"\b(?:live|concert|лайв|концерт|demo|демо|remix|ремикс|acoustic|акустика|instrumental|"
     r"инструментал|karaoke|караоке|cover|кавер|remaster(?:ed)?(?:\s+\d{4})?|радио\s+версия|radio\s+edit|"
@@ -60,7 +62,34 @@ def _stem(filename: str, query: TrackQuery) -> str:
             stem = stem[prefix.end():]
     while (clean := _QUALITY_SUFFIX.sub("", stem)) != stem:
         stem = clean
-    return stem.strip()
+    return _BONUS_SUFFIX.sub("", stem).strip()
+
+
+def _folder_names(parts: list[str]) -> list[str]:
+    out = []
+    for folder in parts[-5:-1]:
+        plain = _QUALITY_SUFFIX.sub("", _text(folder))
+        for value in (plain, *plain.split(" - ")):
+            out.append(value.strip())
+            if clean := _COUNTRY_SUFFIX.sub("", value).strip():
+                out.append(clean)
+    return list(dict.fromkeys(out))
+
+
+def album_in_path(filename: str, album: str | None) -> bool:
+    key = _album_key(album)
+    return bool(key and any(_album_key(name) == key
+                            for name in _folder_names(remote_parts(filename))))
+
+
+def _album_key(album: str | None) -> str:
+    return normalize_title(album).latin.replace(" ", "")
+
+
+def matches_text(filename: str, query: str) -> bool:
+    actual = set(normalize_title(" ".join(remote_parts(filename))).latin.split())
+    actual.add(PurePosixPath(remote_parts(filename)[-1]).suffix.lower().lstrip("."))
+    return set(normalize_title(query).latin.split()) <= actual
 
 
 def _translit_key(value: str) -> str:
@@ -114,8 +143,14 @@ def identify(filename: str, query: TrackQuery, *, artist_min: float) -> FileIden
     explicit_kind = version_kind(query.version or normalize_title(query.title).version)
     if (file_kind := version_kind(version)) and file_kind != explicit_kind:
         return None
+    key = _album_key(query.album)
+    if not file_kind and key and any(_album_key(folder) == key and version_kind(folder) == "live"
+                                    for folder in _folder_names(parts)):
+        if explicit_kind != "live":
+            return None
+        version = "live"
 
-    qa, qt = normalize_artist(query.artist), normalize_title(query.title)
+    qa, qt = normalize_artist(query.artist), normalize_title(_BONUS_SUFFIX.sub("", query.title))
     title_min = 0.88 if len(qt.latin.replace(" ", "")) >= 8 else 1.0
     pairs = []
     for boundary in list(_SEPARATOR.finditer(body))[:32]:
@@ -123,13 +158,8 @@ def identify(filename: str, query: TrackQuery, *, artist_min: float) -> FileIden
         pairs.extend(((left, right, title_min), (right, left, title_min)))
     # A folder cannot override an explicit credit unless the whole basename matches the requested title.
     folder_min = 1.0 if " - " in body else title_min
-    for folder in parts[-5:-1]:
-        folder = _text(folder)
-        # A directory can be the artist, or an explicitly separated "artist - album" folder.
-        pairs.append((folder, body, folder_min))
-        left, dash, right = folder.partition(" - ")
-        if dash:
-            pairs.extend(((left, body, folder_min), (right, body, folder_min)))
+    # A release folder can have a year, label and artist in separate parts.
+    pairs.extend((folder, body, folder_min) for folder in _folder_names(parts))
 
     best = None
     for raw_artist, raw_title, minimum in pairs:
@@ -178,6 +208,25 @@ def search_terms(query: TrackQuery) -> list[str]:
         elif words and len(words[0]) >= 8:
             terms.append(words[0])
     return list(dict.fromkeys(term.strip() for term in terms if term.strip()))
+
+
+def fallback_search_terms(query: TrackQuery, *, include_release_sides: bool = False) -> list[str]:
+    artist = normalize_artist(query.artist).text
+    title = normalize_title(_BONUS_SUFFIX.sub("", query.title)).text
+    album = normalize_title(_text(query.album or "")).text
+    words = [w for w in artist.split() if len(w) >= 4 and not w.isdigit() and w not in ("flac", "lossless")]
+    terms = [words[0] if words else ""]
+    if title:
+        if include_release_sides:
+            terms.extend(release_sides(query.album)[:1])
+        terms.extend((album, title, artist))
+    primary = set(search_terms(query))
+    return [t for t in dict.fromkeys(terms) if len(t) >= 4 and t not in primary]
+
+
+def release_sides(album: str | None) -> list[str]:
+    parts = re.split(r"[/／]", album or "")
+    return [text for part in parts if len(text := normalize_title(_text(part)).text) >= 4] if len(parts) == 2 else []
 
 
 def split_search_query(query: TrackQuery) -> TrackQuery:

@@ -52,8 +52,8 @@ export function CandidateRow({ c, action, queue, preview }: {
   c: Candidate; action?: ReactNode; queue?: readonly Candidate[]; preview?: boolean;
 }) {
   const ref = fileRef(c);
-  const prefetch = !!queue;
-  const listenable = prefetch || preview;
+  const prefetch = !!queue && c.provider !== 'soulseek';
+  const listenable = !!queue || preview;
   const rowRef = useRef<HTMLDivElement>(null);
   const current = useListen((s) => listenable && s.track?.ref === ref);
   useEffect(() => (rowRef.current && prefetch ? watchOnScreen(rowRef.current, ref) : undefined), [ref, prefetch]);
@@ -63,13 +63,14 @@ export function CandidateRow({ c, action, queue, preview }: {
   const channel = c.extra?.reupload ? str('channel') : null;
   const mark = censorship(c);
   const facts = [
+    c.provider === 'soulseek' ? str('format')?.toUpperCase() : null,
     c.bitrate_kbps ? `${c.bitrate_kbps} kbps` : null,
     fmtDuration(c.duration_s) || null,
     c.upload_date ? `загружен ${fmtDate(c.upload_date)}` : null,
   ].filter(Boolean);
   return (
     <div ref={rowRef} className={cx('flex gap-3 py-3 pl-4', listenable ? 'pr-1' : 'pr-4')}>
-      <Cover src={c.cover_url} size={52} />
+      <Cover src={c.cover_url || str('artist_art')} size={52} />
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-1.5">
           {c.explicit && <ExplicitBadge />}
@@ -99,11 +100,11 @@ export function CandidateRow({ c, action, queue, preview }: {
       </div>
       {listenable && (
         <div className="flex shrink-0 items-center self-center">
-          {queue && <LikeButton refId={ref} title={c.title} className="w-10" />}
-          <span onPointerDown={queue ? () => touchTrack(ref) : undefined}>
+          {prefetch && <LikeButton refId={ref} title={c.title} className="w-10" />}
+          <span onPointerDown={prefetch ? () => touchTrack(ref) : undefined}>
             <ListenButton track={{ ref, title: c.title }} onListen={() => listenFiles(queue ?? [c], c)} />
           </span>
-          {queue && <TrackMenuButton track={{ ...fileTrack(c), listen: fileTrack(c) }} className="w-8" />}
+          {prefetch && <TrackMenuButton track={{ ...fileTrack(c), listen: fileTrack(c) }} className="w-8" />}
         </div>
       )}
     </div>

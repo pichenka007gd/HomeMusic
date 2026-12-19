@@ -9,6 +9,34 @@ x-logging: &logging
     max-size: "5m"
     max-file: "3"
 
+# Split FLAC upgrade: `search` snapshots a track's Soulseek candidates once, `download` only downloads them.
+# Same image and mounts as the Hub; replacement stays in the Hub (`soulseek_replace` job).
+x-soulseek-pipeline: &soulseek-pipeline
+  image: homemusic-hub:local
+  profiles: [soulseek]
+  restart: unless-stopped
+  init: true
+  depends_on:
+    hub:
+      condition: service_healthy
+    slskd:
+      condition: service_started
+  env_file: .env
+  environment:
+    MUSIC_ROOT: /music
+    DATA_DIR: /data
+    CONFIG_FILE: /config/config.yaml
+  volumes:
+    - hub-data:/data
+    - type: bind
+      source: ${MUSIC_ROOT}
+      target: /music
+      bind:
+        create_host_path: false
+    - ./config.yaml:/config/config.yaml:ro
+    - soulseek-downloads:/soulseek-downloads
+  logging: *logging
+
 services:
   navidrome:
     image: deluan/navidrome:0.64.2
@@ -28,6 +56,7 @@ services:
       ND_AUTOIMPORTPLAYLISTS: "false"
       ND_ENABLEINSIGHTSCOLLECTOR: "false"
       ND_ENABLESHARING: "true"
+      ND_SHAREURL: ${PUBLIC_MUSIC_URL:-}
       ND_LOGLEVEL: info
       # the Hub links its files to Navidrome song ids by path
       ND_SUBSONIC_DEFAULTREPORTREALPATH: "true"
@@ -125,13 +154,39 @@ services:
       SLSKD_SLSK_PORT: ${SLSKD_SLSK_PORT:-2271}
       SLSKD_SLSK_CONNECTION_TIMEOUT: ${SLSKD_SLSK_CONNECTION_TIMEOUT:-5000}
       SLSKD_API_KEY: "role=ReadWrite;${SLSKD_API_KEY:-}"
+      SLSKD_HEADLESS: "true"
+      SLSKD_PASSWORD: ${SLSKD_WEB_PASSWORD:-}
+      SLSKD_CONFIG: /etc/homemusic-slskd.yml
       SLSKD_DOWNLOADS_DIR: /downloads
+      SLSKD_SHARED_DIR: ${SLSKD_SHARED_DIR:-}
+      SLSKD_SHARE_FILTER: '(^|[\\/])\.[^\\/]+|\.(sqlite3?|db|part|tmp|key|pem|toml|ya?ml|env|json|txt|log|docx?|xlsx?|pdf|zip|7z|rar|exe|dll)$$'
+      SLSKD_SHARE_CACHE_RETENTION: "120"
+      SLSKD_SHARE_CACHE_WORKERS: "2"
+      SLSKD_UPLOAD_SLOTS: "2"
+      SLSKD_UPLOAD_SPEED_LIMIT: "2048"
     expose:
       - "5030"
     volumes:
       - slskd-data:/app
       - soulseek-downloads:/downloads
+      - ./slskd.yml:/etc/homemusic-slskd.yml:ro
+      - type: bind
+        source: ${MUSIC_ROOT}/library
+        target: /music
+        read_only: true
+        bind:
+          create_host_path: false
     logging: *logging
+
+  soulseek-search:
+    <<: *soulseek-pipeline
+    container_name: homemusic_soulseek_search
+    command: ["python", "-m", "app.library.soulseek_pipeline", "search"]
+
+  soulseek-download:
+    <<: *soulseek-pipeline
+    container_name: homemusic_soulseek_download
+    command: ["python", "-m", "app.library.soulseek_pipeline", "download"]
 
   # Audio/text vectors (MuQ-MuLan) for mixes and «Моя волна» — MIXES.md, section 4.2. Only the compose network
   # reaches it (no published port): the Hub calls http://embedder:8090 (EMBEDDER_URL).

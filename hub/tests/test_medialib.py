@@ -229,6 +229,10 @@ async def test_guest_access_is_limited_to_public_media(env, monkeypatch):
     assert (await c.get("/api/auth/me")).status_code == 401
     assert (await c.post("/api/downloads", json={"track_refs": ["dz:100"]})).status_code == 401
     assert (await c.get("/api/imports")).status_code == 401
+    assert (await c.get("/api/guest/wave")).status_code == 409
+    assert (await c.post("/api/guest/profile")).status_code == 200
+    wave = await c.get("/api/guest/wave")
+    assert wave.status_code == 200 and wave.json()[0]["ref"] == "nd:ndK"
     tracks = (await c.get("/api/guest/search", params={"q": "Кино"})).json()
     assert tracks[0] == {"ref": "nd:ndK", "artist": "Кино", "title": "Группа крови"}
     assert any(track["ref"] == "dz:100" for track in tracks)
@@ -241,8 +245,8 @@ async def test_guest_access_is_limited_to_public_media(env, monkeypatch):
     path = get_settings().library_dir / "track.mp3"
     path.write_bytes(b"music")
 
-    async def open_media(ref, rng, *, full_only):
-        assert ref == "nd:ndK" and full_only == (rng is None)
+    async def open_media(ref, rng, *, full_only, ahead=False, quality=None):
+        assert ref == "nd:ndK" and full_only == (rng is None) and not ahead and quality is None
         return listen.Media(listen.Choice(ref, "library", "Кино", "Группа крови"), path=path)
 
     monkeypatch.setattr(listen, "open_media", open_media)
@@ -250,6 +254,51 @@ async def test_guest_access_is_limited_to_public_media(env, monkeypatch):
     assert play.status_code == 206 and play.content == b"us"
     downloaded = await c.get("/api/guest/audio", params={"ref": "nd:ndK", "download": True})
     assert downloaded.content == b"music" and downloaded.headers["Content-Disposition"].startswith("attachment;")
+
+
+async def test_guest_catalog_home_and_details_are_public_but_have_no_admin_data(env):
+    from app.config import get_settings
+
+    c = env["client"]
+    c.cookies.clear()
+    get_settings().public_guest_enabled = True
+    home = (await c.get("/api/guest/library/home")).json()
+    assert home["track_count"] == 4123
+    assert home["recent"] == home["frequent"] == home["starred"] == []
+    assert [a["id"] for a in home["newest"]] == ["alK", "alK2"]
+    assert [a["id"] for a in home["radio"]] == ["arK", "arX"]
+    for item in [*home["newest"], *home["radio"]]:
+        assert not item["starred"]
+    cover_url = home["newest"][0]["cover_url"]
+    response = await c.get(cover_url)
+    assert cover_url.startswith("/api/guest/cover/") and response.headers["Content-Type"] == "image/jpeg"
+    assert (await c.get("/api/guest/library/albums")).status_code == 200
+    assert (await c.get("/api/guest/library/artists")).status_code == 200
+    assert (await c.get("/api/guest/library/artist/arK")).json()["artist"]["name"] == "Кино"
+    album = (await c.get("/api/guest/library/album/alK")).json()
+    assert [t["ref"] for t in album["tracks"]] == ["nd:ndK", "nd:ndZ"]
+    assert (await c.get("/api/nd/home")).status_code == 401
+
+
+async def test_guest_daily_quota_is_shared_across_endpoints_and_resets(env, monkeypatch):
+    from app.api import guest
+    from app.config import get_settings
+
+    now = 1000 * 86400 + 12
+    monkeypatch.setattr(guest, "time", lambda: now)
+    monkeypatch.setattr(guest, "GUEST_DAILY_LIMIT", 2)
+    get_settings().public_guest_enabled = True
+    c = env["client"]
+    c.cookies.clear()
+    assert (await c.get("/api/guest/home")).status_code == 200
+    assert (await c.post("/api/guest/profile")).status_code == 200
+    c.cookies.clear()
+    r = await c.get("/api/guest/library/home")
+    assert r.status_code == 429 and r.headers["Retry-After"] == str(86400 - 12)
+    now += 120
+    assert (await c.get("/api/guest/home")).status_code == 429
+    now += 86400
+    assert (await c.get("/api/guest/library/home")).status_code == 200
 
 
 async def test_artists_artist_page_and_album_lists(env):

@@ -42,7 +42,8 @@ from app.matching.select import (
 )
 from app.models import DownloadBatch, DownloadItem, Job, PendingPlaylistAdd, Track, User
 from app.net import make_client
-from app.providers.base import Candidate, ProviderError, TrackQuery, file_ref
+from app.providers.base import PROVIDER_ID, Candidate, ProviderError, TrackQuery, file_ref
+from app.providers.soulseek import SoulseekProvider
 from app.services import svc
 
 log = logging.getLogger(__name__)
@@ -55,6 +56,10 @@ MAX_SHOWN = 15  # candidates kept on the item for the user to pick from
 MAX_SHOWN_REUPLOADS = 5
 SCAN_PASSES = 3  # more Navidrome scans after one that left tracks unlinked
 MAYBE_CENSORED = "Возможна цензура: копий без цензуры не нашлось"
+
+
+class DownloadCancelled(Exception):
+    pass
 
 
 # --- item state + events ------------------------------------------------------------------
@@ -257,7 +262,10 @@ async def handle_download_item(job: Job) -> None:
         if item is None or item.status in ("done", "cancelled", "importing"):
             return
         qj = dict(item.query_json or {})
-        chosen = item.chosen_candidate_json
+        chosen = item.chosen_candidate_json if qj.get("candidate_verified") else None
+        if not chosen and item.chosen_candidate_json:
+            # Old queues may hold browser-supplied URLs: re-resolve them instead of opening them.
+            item.chosen_candidate_json = None
         force = item.force
         user_id = item.user_id
     q = TrackQuery(**qj["query"])
@@ -336,15 +344,26 @@ async def handle_download_item(job: Job) -> None:
     held: list[Candidate] = []
     try:
         if chosen:
-            ok, last_reason = await try_candidates(item_id, user_id, q, meta, [Candidate(**chosen)], stage, force)
+            first = Candidate(**chosen)
+            ok, last_reason = await try_candidates(item_id, user_id, q, meta, [first], stage, force)
             if ok:
                 return
+            if first.provider == "soulseek" and q.artist and q.title:
+                others = [c for c in await soulseek_candidates(pq, item_id)
+                          if c.provider_id != first.provider_id and c.score >= mcfg.auto_threshold
+                          and (not needs_uncensored(pq) or trusted_original(c, mcfg))]
+                alternate = soulseek_attempts([first, *others], first=first)[1:]
+                ok, reason = await try_candidates(item_id, user_id, q, meta, alternate, stage, force)
+                if ok:
+                    return
+                last_reason = reason or last_reason
         else:
             # Soulseek first: it has lossless files the regular sources lack (`soulseek.format`, FLAC by default)
-            if meta and (cands := await soulseek_candidates(pq, item_id)):
+            if cands := await soulseek_candidates(pq, item_id):
                 all_cands.extend(cands)
-                tries = [c for c in cands if not guard or trusted_original(c, mcfg)][:MAX_TRIES_PER_PROVIDER]
-                if tries:
+                await update_item(item_id, candidates_json=[c.model_dump(mode="json") for c in all_cands[:MAX_SHOWN]])
+                tries = soulseek_attempts([c for c in cands if not needs_uncensored(pq) or trusted_original(c, mcfg)])
+                if tries and (meta or (pq.artist and pq.title and classify(tries, mcfg) == "auto")):
                     ok, last_reason = await try_candidates(item_id, user_id, q, meta, tries, stage, force)
                     if ok:
                         return
@@ -391,6 +410,8 @@ async def handle_download_item(job: Job) -> None:
                     if ok:
                         return
                     last_reason = reason or last_reason
+    except DownloadCancelled:
+        return
     finally:
         cleanup_dir(stage)
 
@@ -417,14 +438,26 @@ async def soulseek_candidates(q: TrackQuery, item_id: int) -> list[Candidate]:
     if (state := await p.health()) != "ready":
         log.info("download %s: soulseek skipped (%s)", item_id, state)
         return []
-    cands, err = await search_provider(p, q, item_id)
+    cands, err = await search_provider(p, q, item_id, soulseek_deep=True)
     if err:
         log.info("download %s: %s", item_id, err)
     return cands
 
 
+def soulseek_attempts(candidates: list[Candidate], *, first: Candidate | None = None) -> list[Candidate]:
+    ordered = sorted(candidates, key=lambda c: c.extra.get("format") != "flac")
+    if not ordered:
+        return []
+    first = first or ordered[0]
+    others = [c for c in ordered if c.provider_id != first.provider_id]
+    if not others:
+        return [first]
+    second = next((c for c in others if c.extra.get("peer") != first.extra.get("peer")), others[0])
+    return [first, second]
+
+
 async def search_provider(p, q: TrackQuery, item_id: int, *, limit: int = 15,
-                          enrich_top_n: int | None = None) -> tuple[list[Candidate], str | None]:
+                          enrich_top_n: int | None = None, soulseek_deep: bool = False) -> tuple[list[Candidate], str | None]:
     """Search one provider, rank its results and enrich the top ones (hitmoz: Explicit, real bitrate).
     Listening asks for fewer results and enrichments (`limit`, `enrich_top_n`): it has to start fast.
     Files uploaded after the source's cutoff (`sources.uploaded_before`) are dropped."""
@@ -432,7 +465,10 @@ async def search_provider(p, q: TrackQuery, item_id: int, *, limit: int = 15,
     cutoffs = get_settings().cfg.sources.uploaded_before
     n_enrich = cfg.enrich_top_n if enrich_top_n is None else enrich_top_n
     try:
-        raw = await p.search(q, limit=limit)
+        if soulseek_deep and isinstance(p, SoulseekProvider):
+            raw = await p.search(q, limit=limit, deep=True)
+        else:
+            raw = await p.search(q, limit=limit)
     except ProviderError as e:
         return [], f"{p.name}: {e}"
     except Exception as e:
@@ -468,7 +504,7 @@ async def try_candidates(item_id: int, user_id: int, q: TrackQuery, meta: dict[s
     last_reason = ""
     for cand in cands:
         provider = svc.providers.get(cand.provider)
-        if provider is None:
+        if provider is None or not PROVIDER_ID.fullmatch(cand.provider_id):
             continue
         await update_item(item_id, status="downloading", provider=cand.provider,
                           chosen_candidate_json=cand.model_dump(mode="json"), progress=0)
@@ -484,7 +520,24 @@ async def try_candidates(item_id: int, user_id: int, q: TrackQuery, meta: dict[s
                 )
 
         try:
-            path = await provider.fetch(cand, stage, on_progress=on_progress)  # type: ignore[call-arg]
+            if isinstance(provider, SoulseekProvider):
+                transfer = asyncio.create_task(provider.fetch(cand, stage, on_progress=on_progress))
+                try:
+                    while not transfer.done():
+                        if not (await asyncio.wait([transfer], timeout=1))[0]:
+                            await _check_cancelled(item_id)
+                    path = transfer.result()
+                    await _check_cancelled(item_id)
+                finally:
+                    if not transfer.done():
+                        transfer.cancel()
+                        await asyncio.gather(transfer, return_exceptions=True)
+            else:
+                path = await provider.fetch(cand, stage, on_progress=on_progress)  # type: ignore[call-arg]
+            if not await asyncio.to_thread(lambda src=path: src.resolve().is_relative_to(stage.resolve())):
+                raise ProviderError("Файл находится вне папки загрузки")
+        except DownloadCancelled:
+            raise
         except Exception as e:
             last_reason = f"{cand.provider}: {e}"
             log.warning("fetch failed %s: %r", cand.page_url, e, extra={"item_id": item_id})
@@ -495,15 +548,41 @@ async def try_candidates(item_id: int, user_id: int, q: TrackQuery, meta: dict[s
             last_reason = f"{cand.provider}: {check.reason}"
             path.unlink(missing_ok=True)
             continue
+        if meta.get("_flac_after_play"):
+            async with session_scope() as s:
+                existing = await find_existing(s, artist=q.artist, title=q.title, duration_s=q.duration_s,
+                                               isrc=q.isrc, deezer_track_id=meta.get("deezer_track_id"))
+            if existing:
+                await update_item(item_id, status="done", progress=1, track_id=existing.id,
+                                  warnings=["Уже есть в библиотеке"])
+                return True, ""
         await import_downloaded(item_id, user_id, q, meta, cand, path, check, force, warning=warning)
         return True, ""
     return False, last_reason
 
 
+async def _check_cancelled(item_id: int) -> None:
+    async with session_scope() as s:
+        status = await s.scalar(select(DownloadItem.status).where(DownloadItem.id == item_id))
+    if status in (None, "cancelled"):
+        raise DownloadCancelled
+
+
 async def import_downloaded(item_id: int, user_id: int, q: TrackQuery, meta: dict[str, Any], cand: Candidate,
                             path: Path, check: Any, force: bool, *, warning: str | None = None) -> None:
     await update_item(item_id, status="tagging", progress=1)
-    cover = await fetch_cover(meta.get("cover_url") or cand.cover_url)
+    cover = None
+    provider = svc.providers.get(cand.provider)
+    if isinstance(provider, SoulseekProvider):
+        from app.catalog import soulseek_index
+
+        tags, cover, _ = await provider.metadata(cand, path)
+        if not meta.get("track_ref") and tags["artist"] and tags["title"]:
+            q = q.model_copy(update={"artist": tags["artist"], "title": tags["title"]})
+        meta = {**tags, **{k: v for k, v in meta.items() if v is not None}}
+        await soulseek_index.remember(cand, tags, cover)
+    if cover is None:
+        cover = await fetch_cover(meta.get("cover_url") or cand.cover_url)
     release_date = _parse_date(meta.get("release_date"))
     single = not meta.get("album")
     spec = ImportSpec(
@@ -515,6 +594,7 @@ async def import_downloaded(item_id: int, user_id: int, q: TrackQuery, meta: dic
         year=meta.get("year") or (release_date.year if release_date else cand.year),
         release_date=release_date,
         release_type={"compile": "compilation"}.get(meta.get("record_type", ""), meta.get("record_type"))
+        or meta.get("release_type")
         or ("single" if single else "album"),
         track_no=meta.get("track_no") or (1 if single else None),
         track_total=meta.get("track_total"),
@@ -542,7 +622,7 @@ async def import_downloaded(item_id: int, user_id: int, q: TrackQuery, meta: dic
         track_id = track.id
     await update_item(item_id, track_id=track_id, warnings=spec.warnings, error=None)
     bus.publish(user_id, "library", {"kind": "imported", "track_id": track_id})
-    if meta.get("track_ref"):
+    if meta.get("track_ref") and not meta.get("_flac_after_play"):
         from app.listen import forget
 
         await forget(meta["track_ref"])  # from now on listening plays the library file
@@ -878,6 +958,8 @@ async def create_items(
 ) -> int:
     for i, (q, meta, cand) in enumerate(entries):
         query_json: dict[str, Any] = {"query": q.model_dump(), "meta": meta}
+        if cand is not None:
+            query_json["candidate_verified"] = True
         if star:
             query_json["star"] = True  # ♥: star the song once it is in Navidrome (`star_liked`)
             if batch.origin == "assistant":

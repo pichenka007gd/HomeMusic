@@ -3,21 +3,48 @@
 from __future__ import annotations
 
 from datetime import timedelta
-from time import monotonic
+from time import monotonic, time
 
 from fastapi import Depends, HTTPException, Request, Response
-from sqlalchemy import delete
+from sqlalchemy import and_, case, delete, or_
 from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
 from app.db import get_session
 from app.library.navidrome import AuthError, NavidromeClient
-from app.models import Session, User, utcnow
+from app.models import AccountApiUsage, Session, User, utcnow
 from app.security import decrypt, encrypt, hash_token, new_token
 
 COOKIE = "hm_session"
 SEEN_EVERY = timedelta(minutes=5)  # how often a request refreshes User.last_seen_at (admin's user list)
+API_BURST_SECONDS, API_BURST_LIMIT = 120, 120
+API_DAY_SECONDS, API_DAY_LIMIT = 86400, 10_000
+
+
+async def reserve_api_request(s: AsyncSession, user_id: int) -> None:
+    now = int(time())
+    burst, day = now // API_BURST_SECONDS, now // API_DAY_SECONDS
+    usage = AccountApiUsage
+    stmt = insert(usage).values(user_id=user_id, burst_window=burst, burst_count=1, day_window=day, day_count=1)
+    saved = await s.execute(stmt.on_conflict_do_update(
+        index_elements=[usage.user_id],
+        set_={"burst_window": burst, "day_window": day,
+              "burst_count": case((usage.burst_window == burst, usage.burst_count + 1), else_=1),
+              "day_count": case((usage.day_window == day, usage.day_count + 1), else_=1)},
+        where=and_(or_(usage.burst_window != burst, usage.burst_count < API_BURST_LIMIT),
+                   or_(usage.day_window != day, usage.day_count < API_DAY_LIMIT)),
+    ))
+    if saved.rowcount:
+        return
+    current = await s.get(usage, user_id)
+    if current and current.day_window == day and current.day_count >= API_DAY_LIMIT:
+        window = "day"
+        detail, retry = f"Дневной лимит: {API_DAY_LIMIT} запросов (сброс в 00:00 UTC)", (day + 1) * API_DAY_SECONDS - now
+    else:
+        window = "burst"
+        detail, retry = f"Не более {API_BURST_LIMIT} запросов за две минуты", (burst + 1) * API_BURST_SECONDS - now
+    raise HTTPException(429, detail, headers={"Retry-After": str(retry), "X-HomeMusic-Quota": window})
 
 
 # Navidrome also counts Subsonic failures from the Hub against signed-in library requests.
@@ -98,7 +125,7 @@ async def logout(s: AsyncSession, request: Request, response: Response) -> None:
     response.delete_cookie(COOKIE, path="/")
 
 
-async def current_user(request: Request, s: AsyncSession = Depends(get_session, scope="function")) -> User:
+async def _authorized_user(request: Request, s: AsyncSession, *, admin_only: bool = False) -> User:
     token = request.cookies.get(COOKIE)
     if not token:
         raise HTTPException(401, "Требуется вход")
@@ -108,6 +135,10 @@ async def current_user(request: Request, s: AsyncSession = Depends(get_session, 
     user = await s.get(User, sess.user_id)
     if user is None:
         raise HTTPException(401, "Требуется вход")
+    if admin_only and not user.is_admin:
+        raise HTTPException(403, "Только для администратора")
+    if not user.is_admin:
+        await reserve_api_request(s, user.id)
     now = utcnow()
     if user.last_seen_at is None or now - user.last_seen_at > SEEN_EVERY:
         user.last_seen_at = now
@@ -118,10 +149,12 @@ async def current_user(request: Request, s: AsyncSession = Depends(get_session, 
     return user
 
 
-async def admin_user(user: User = Depends(current_user)) -> User:
-    if not user.is_admin:
-        raise HTTPException(403, "Только для администратора")
-    return user
+async def current_user(request: Request, s: AsyncSession = Depends(get_session, scope="function")) -> User:
+    return await _authorized_user(request, s)
+
+
+async def admin_user(request: Request, s: AsyncSession = Depends(get_session, scope="function")) -> User:
+    return await _authorized_user(request, s, admin_only=True)
 
 
 def user_navidrome(user: User) -> NavidromeClient:

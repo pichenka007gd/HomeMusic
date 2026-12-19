@@ -1,11 +1,11 @@
 import { setListeningAccount } from './lib/plays';
-import { useCallback, useEffect, useState, type ReactNode } from 'react';
-import { ApiError, UNAUTHORIZED_EVENT, api, errorMessage, invalidateCache } from './api/client';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { ApiError, DAILY_QUOTA_EVENT, UNAUTHORIZED_EVENT, api, errorMessage, invalidateCache } from './api/client';
 import type { MeOut } from './api/types';
 import { MiniPlayer, PlayerSpacer } from './components/MiniPlayer';
 import { Overlays } from './components/Overlays';
 import { TabBar, type Tab } from './components/TabBar';
-import { ErrorState, Spinner, cx } from './components/ui';
+import { Button, ErrorState, Spinner, cx } from './components/ui';
 import { STANDALONE } from './lib/embedded';
 import { hubEvents } from './lib/events';
 import { restoreListening, stopListening } from './lib/listen';
@@ -114,37 +114,53 @@ function resolve(route: Route): { tab: Tab | null; node: ReactNode } | null {
 export function App() {
   const [me, setMe] = useState<MeOut | null | undefined>(undefined);
   const [bootError, setBootError] = useState<string>();
+  const [quota, setQuota] = useState<ApiError>();
   const [guest, setGuest] = useState<boolean>();
+  const guestOverride = useRef(false);
   const route = useRoute();
+  const account = me?.id ?? null;
+
+  const updateMe = useCallback((profile: MeOut) => {
+    setMe((current) => current?.id === profile.id ? profile : current);
+  }, []);
+
+  const onLogin = useCallback((profile: MeOut) => {
+    guestOverride.current = false;
+    setQuota(undefined);
+    setMe(profile);
+  }, []);
 
   const boot = useCallback(() => {
     setBootError(undefined);
     api
       .me()
-      .then(setMe)
+      .then(onLogin)
       .catch((e) => {
-        if (e instanceof ApiError && e.status === 401) setMe(null);
-        else setBootError(errorMessage(e));
+        if (e instanceof ApiError && e.status === 429) setQuota(e);
+        else {
+          setQuota(undefined);
+          if (e instanceof ApiError && e.status === 401) setMe(null);
+          else setBootError(errorMessage(e));
+        }
       });
-  }, []);
+  }, [onLogin]);
 
   useEffect(boot, [boot]);
 
   useEffect(() => {
-    if (me !== null || !STANDALONE || guest !== undefined) return;
+    if ((me !== null && !quota) || !STANDALONE || guest !== undefined) return;
     const ctl = new AbortController();
     api.authOptions(ctl.signal).then((options) => setGuest(!!options.guest_enabled), () => {
       if (!ctl.signal.aborted) setGuest(false);
     });
     return () => ctl.abort();
-  }, [me, guest]);
+  }, [me, guest, quota]);
 
   useEffect(() => {
-    const account = me?.id ?? null;
     setListeningAccount(account);
     restoreListening(account);
     restoreWave(account);
-  }, [me]);
+  }, [account]);
 
   useEffect(() => {
     const onUnauthorized = () => {
@@ -156,14 +172,23 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    if (!me) return;
+    const onQuota = (event: Event) => {
+      if (!guestOverride.current) setQuota((event as CustomEvent<ApiError>).detail);
+    };
+    window.addEventListener(DAILY_QUOTA_EVENT, onQuota);
+    return () => window.removeEventListener(DAILY_QUOTA_EVENT, onQuota);
+  }, []);
+
+  const limited = quota !== undefined;
+  useEffect(() => {
+    if (account === null || limited) return;
     hubEvents.start();
     startNotificationWatcher();
     return () => {
       stopNotificationWatcher();
       hubEvents.stop();
     };
-  }, [me]);
+  }, [account, limited]);
 
   // Unknown or empty route → the start screen.
   const resolved = resolve(route);
@@ -186,6 +211,30 @@ export function App() {
     navigate(START, { replace: true });
   }, []);
 
+  if (quota) {
+    const retryAt = quota.retryAt && new Intl.DateTimeFormat('ru-RU', { dateStyle: 'short', timeStyle: 'short' }).format(quota.retryAt);
+    return (
+      <main className="flex min-h-dvh flex-col items-center justify-center gap-4 px-4 text-center">
+        <h1 className="text-xl font-bold">Лимит запросов исчерпан</h1>
+        <p className="text-sm text-muted">{quota.message}</p>
+        {retryAt && <p className="text-sm text-muted">Аккаунт снова будет доступен: {retryAt} по твоему времени.</p>}
+        <div className="flex flex-wrap justify-center gap-2">
+          <Button onClick={boot}>Проверить лимит</Button>
+          {guest && <Button variant="primary" onClick={() => {
+            guestOverride.current = true;
+            invalidateCache();
+            stopListening();
+            resetStars();
+            setQuota(undefined);
+            setMe(null);
+            navigate('/home', { replace: true });
+          }}>Слушать без аккаунта</Button>}
+        </div>
+        <Overlays />
+      </main>
+    );
+  }
+
   if (me === undefined || (me === null && STANDALONE && guest === undefined)) {
     return (
       <div className="flex min-h-dvh flex-col items-center justify-center gap-4">
@@ -205,7 +254,7 @@ export function App() {
   if (me === null) {
     return (
       <>
-        {guest && route.path !== '/login' ? <GuestPage /> : <LoginPage onLogin={setMe} guest={guest} />}
+        {guest && route.path !== '/login' ? <GuestPage path={route.path} /> : <LoginPage onLogin={onLogin} guest={guest} />}
         <Overlays />
       </>
     );
@@ -216,7 +265,7 @@ export function App() {
   // the admin's analytics are wide (tables, two columns on a desktop)
   const wide = route.path.startsWith('/admin/');
   return (
-    <SessionContext.Provider value={{ me, logout }}>
+    <SessionContext.Provider value={{ me, updateMe, logout }}>
       <main className={cx('mx-auto min-h-dvh', wide ? 'max-w-6xl' : 'max-w-2xl', !fullPlayer && 'pb-[calc(var(--tabbar-h)+16px+env(safe-area-inset-bottom))]')}>
         {resolved?.node}
         {!fullPlayer && <PlayerSpacer />}

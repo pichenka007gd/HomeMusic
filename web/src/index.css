@@ -176,6 +176,17 @@
   animation: hm-fade-up 0.18s ease-out;
 }
 
+@keyframes hm-wave-breathe {
+  from { scale: 1; }
+  to { scale: 1.045; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .wave-glow-idle {
+    animation: hm-wave-breathe 5s ease-in-out infinite alternate;
+  }
+}
+
 @keyframes hm-shimmer {
   0% {
     background-position: -200px 0;

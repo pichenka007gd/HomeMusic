@@ -65,6 +65,7 @@ async def run_daily() -> None:
     from app.api.uploads import purge_stale_uploads
     from app.catalog.cache import cache_purge_expired
     from app.library.editor import purge_trash
+    from app.library.flac_upgrade import schedule as schedule_flac_upgrades
 
     cfg = get_settings().cfg
     try:
@@ -81,6 +82,10 @@ async def run_daily() -> None:
     except Exception:
         log.exception("housekeeping failed")
     await smoke_test_providers()
+    try:
+        await schedule_flac_upgrades()
+    except Exception:
+        log.exception("could not schedule FLAC upgrades")
 
 
 async def scheduler_loop() -> None:

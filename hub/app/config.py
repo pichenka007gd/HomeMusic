@@ -49,8 +49,12 @@ class SoulseekCfg(BaseModel):
     min_flac_sample_rate_hz: int = Field(default=0, ge=0, le=384_000)
     max_file_mb: int = Field(default=200, ge=1, le=1000)
     search_timeout_s: float = Field(default=4, ge=1, le=15)  # per search variant
-    transfer_timeout_s: float = Field(default=90, ge=5, le=600)  # includes the peer's queue
-    parallel_transfers: int = Field(default=3, ge=1, le=12)
+    transfer_timeout_s: float = Field(default=900, ge=5, le=900)  # includes the peer's queue
+    stall_timeout_s: float = Field(default=0, ge=0, le=900)  # optional earlier cutoff without progress; 0 disables it
+    parallel_transfers: int = Field(default=3, ge=1, le=51)
+    index_metadata: bool = False  # keep metadata/artwork; bounded background enrichment of files users have found
+    flac_upgrades_per_day: int = Field(default=0, ge=0, le=50)  # opt in to trying this many existing tracks daily
+    flac_after_play: bool = False  # fast playback, then try FLAC in the background for signed-in listeners
 
 
 class YtdlpCfg(BaseModel):

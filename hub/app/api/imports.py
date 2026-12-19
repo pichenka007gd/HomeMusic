@@ -19,20 +19,21 @@ from app.jobs.queue import PermanentError, enqueue, notify
 from app.models import DownloadItem, Import, ImportCollection, ImportItem, Track, User, utcnow
 
 router = APIRouter(prefix="/api/imports", tags=["imports"])
-YANDEX_COOLDOWN = timedelta(days=7)
+IMPORT_COOLDOWN = timedelta(days=7)
+IMPORT_QUOTAS = {"yandex": (User.yandex_import_at, "Яндекс Музыки"),
+                 "spotify": (User.spotify_import_at, "Spotify")}
 
 
-async def _reserve_yandex(s: AsyncSession, user_id: int, source: str) -> None:
-    if source != "yandex":
-        return
+async def _reserve_import(s: AsyncSession, user_id: int, source: str) -> None:
+    field, name = IMPORT_QUOTAS[source]
     now = utcnow()
     changed = await s.execute(update(User).where(
-        User.id == user_id, or_(User.yandex_import_at.is_(None), User.yandex_import_at <= now - YANDEX_COOLDOWN),
-    ).values(yandex_import_at=now))
+        User.id == user_id, or_(field.is_(None), field <= now - IMPORT_COOLDOWN),
+    ).values({field: now}))
     if changed.rowcount == 0:
-        last = await s.scalar(select(User.yandex_import_at).where(User.id == user_id))
-        wait = max(1, ceil((last + YANDEX_COOLDOWN - now).total_seconds())) if last else 1
-        raise HTTPException(429, "Импорт Яндекс Музыки доступен раз в 7 дней",
+        last = await s.scalar(select(field).where(User.id == user_id))
+        wait = max(1, ceil((last + IMPORT_COOLDOWN - now).total_seconds())) if last else 1
+        raise HTTPException(429, f"Импорт {name} доступен раз в 7 дней",
                             headers={"Retry-After": str(wait)})
 
 
@@ -52,7 +53,7 @@ async def list_imports(user: User = Depends(current_user), s: AsyncSession = Dep
 @router.post("", response_model=ImportOut)
 async def create(body: ImportIn, user: User = Depends(current_user),
                  s: AsyncSession = Depends(get_session, scope="function")):
-    await _reserve_yandex(s, user.id, body.source)
+    await _reserve_import(s, user.id, body.source)
     try:
         imp = await core.create(s, user.id, source=body.source, method=body.method, token=body.token, url=body.url)
     except SourceError as e:
@@ -81,6 +82,7 @@ async def import_spotify(files: list[UploadFile] = File(), user: User = Depends(
         snapshot = spotify.parse(payloads)
     except SourceError as e:
         raise HTTPException(400, str(e)) from e
+    await _reserve_import(s, user.id, "spotify")
     imp = Import(user_id=user.id, source="spotify", method="file", status="preview")
     s.add(imp)
     await s.flush()
@@ -167,7 +169,7 @@ async def sync(import_id: int, user: User = Depends(current_user),
         raise HTTPException(409, "Загрузите новый экспорт Spotify")
     if imp.method != "profile" and not imp.token_enc:
         raise HTTPException(409, "Вход в сервис удалён — начните новый перенос")
-    await _reserve_yandex(s, user.id, imp.source)
+    await _reserve_import(s, user.id, imp.source)
     imp.status = "fetching"
     await enqueue(s, "import_fetch", {"import_id": imp.id}, priority=core.FETCH_PRIORITY)
     await s.flush()

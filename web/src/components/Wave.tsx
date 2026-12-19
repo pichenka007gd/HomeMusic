@@ -13,11 +13,18 @@ export function WaveCard() {
   const busy = starting === '';
   const on = playing && title === 'Моя волна';
 
+  return <WaveCardView active={on} busy={busy} disabled={starting !== null}
+    onClick={() => void startWave(null, path.startsWith('/home') ? 'home_card' : 'catalog_card')} />;
+}
+
+export function WaveCardView({ active: on, busy, disabled, onClick }: {
+  active: boolean; busy: boolean; disabled: boolean; onClick: () => void;
+}) {
   return (
     <button
       type="button"
-      onClick={() => void startWave(null, path.startsWith('/home') ? 'home_card' : 'catalog_card')}
-      disabled={starting !== null}
+      onClick={onClick}
+      disabled={disabled}
       aria-label="Моя волна: слушать"
       className="mx-4 mt-3 flex w-[calc(100%-2rem)] items-center gap-3 rounded-xl bg-raised p-3 text-left transition hover:bg-hover disabled:opacity-80"
     >

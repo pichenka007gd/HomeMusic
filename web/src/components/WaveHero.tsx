@@ -14,8 +14,14 @@ export function WaveHero() {
   const phase = useListen((s) => s.phase);
   const cover = useListen((s) => s.track?.cover_small_url ?? s.track?.cover_url ?? null);
   if (!canWave()) return null;
-  const busy = starting === '';
   const on = wave && title === 'Моя волна';
+  return <WaveHeroView active={on} phase={phase} busy={starting === ''} disabled={starting !== null} cover={cover}
+    onToggle={() => (on ? toggle() : void startWave(null, 'home_card'))} />;
+}
+
+export function WaveHeroView({ active: on, phase, busy, disabled, cover, onToggle }: {
+  active: boolean; phase: string; busy: boolean; disabled: boolean; cover: string | null; onToggle: () => void;
+}) {
   const playing = on && phase === 'playing';
   // wanted to play (loading the next track counts): the button then offers a pause
   const running = on && (playing || phase === 'loading' || phase === 'resolving');
@@ -31,7 +37,7 @@ export function WaveHero() {
   const label = busy ? 'Моя волна: запускаем' : running ? 'Моя волна: пауза' : on ? 'Моя волна: продолжить' : 'Моя волна: слушать';
 
   return (
-    <div className="relative mt-1 flex h-[360px] items-center justify-center">
+    <div className="relative mt-1 flex h-64 items-center justify-center lg:h-[360px]">
       <WaveGlow
         playing={playing}
         cover={cover}
@@ -52,8 +58,8 @@ export function WaveHero() {
         </div>
         <button
           type="button"
-          onClick={() => (on ? toggle() : void startWave(null, 'home_card'))}
-          disabled={starting !== null}
+          onClick={onToggle}
+          disabled={disabled}
           aria-label={label}
           className="mt-3 inline-flex h-14 w-14 items-center justify-center rounded-full bg-fg text-bg shadow-lg transition hover:scale-105 active:scale-95 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-white disabled:opacity-90"
           style={{ textShadow: 'none' }}

@@ -9,6 +9,7 @@ type Json = Record<string, unknown>;
 
 const now = () => new Date().toISOString();
 let searchHistory: string[] = [];
+let displayName: string | null = null;
 // `size` only shows in the address (the real Hub has 1000 px and 250 px covers): lists must ask for the small one
 const cover = (seed: string, size = 1000) => `/mock-cover/${encodeURIComponent(seed)}.svg?size=${size}`;
 
@@ -1013,7 +1014,13 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<boolea
     return send(res, 200, { ok: true }), true;
   }
 
-  if (p === '/api/auth/me') return send(res, 200, { id: 1, username: 'owner', is_admin: true, public_music_url: 'https://203.0.113.10:8444', public_hub_url: 'https://203.0.113.10:8445' }), true;
+  if (p === '/api/auth/me') {
+    if (m === 'PATCH') {
+      const b = await readJson(req);
+      displayName = typeof b.display_name === 'string' ? b.display_name.trim() || null : null;
+    }
+    return send(res, 200, { id: 1, username: 'owner', display_name: displayName, is_admin: true, public_music_url: 'https://203.0.113.10:8444', public_hub_url: 'https://203.0.113.10:8445' }), true;
+  }
   if (p === '/api/auth/logout') {
     res.setHeader('Set-Cookie', 'hm_session=; Path=/; Max-Age=0');
     return send(res, 200, { ok: true }), true;
@@ -1076,12 +1083,16 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<boolea
   if (p === '/api/search/providers') {
     const q = url.searchParams.get('q') ?? 'Трек';
     const group = url.searchParams.get('group');
+    const onlySoulseek = url.searchParams.get('provider') === 'soulseek';
     const title = q.slice(0, 1).toUpperCase() + q.slice(1);
-    const sources = group === 'reuploads' ? [] : [0, 1, 2].map((i) => hitmozCand('Три дня дождя', title, i));
+    const soulseek = group === 'reuploads' ? [] : [{ ...hitmozCand('Три дня дождя', title, 0), provider: 'soulseek',
+      provider_id: 'mock-flac', bitrate_kbps: 905, page_url: 'soulseek://file/mock-flac', extra: { format: 'flac', play_fast: true } }];
+    const sources = onlySoulseek || group === 'reuploads' ? [] : [0, 1, 2].map((i) => hitmozCand('Три дня дождя', title, i));
     if (group === 'reuploads') await delay(1500); // SoundCloud is slow
-    const reuploads = group === 'sources' ? [] : [0, 1, 2].map((i) => reuploadCand('Три дня дождя', title, i));
-    for (const c of [...sources, ...reuploads]) shownFiles.set(`file:${c.provider}:${c.provider_id}`, c);
-    return send(res, 200, { candidates: [...sources, ...reuploads], errors: [] }), true;
+    const reuploads = onlySoulseek || group === 'sources' ? [] : [0, 1, 2].map((i) => reuploadCand('Три дня дождя', title, i));
+    const candidates = [...soulseek, ...sources, ...reuploads];
+    for (const c of candidates) shownFiles.set(`file:${c.provider}:${c.provider_id}`, c);
+    return send(res, 200, { candidates, errors: [] }), true;
   }
 
   // catalog

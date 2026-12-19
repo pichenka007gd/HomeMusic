@@ -21,6 +21,8 @@ def _import_handlers() -> None:
     # registering job handlers is a side effect of importing these modules
     import app.imports.core
     import app.jobs.downloads
+    import app.jobs.playback_flac
+    import app.library.soulseek_pipeline
     import app.mixes.core
 
     try:
@@ -42,6 +44,7 @@ async def lifespan(app: FastAPI):
     from app.housekeeping import scheduler_loop
     from app.jobs.downloads import playlist_adds_loop
     from app.jobs.queue import WorkerPool, recover_stale
+    from app.library.flac_upgrade import recover_pending as recover_flac_upgrades
     from app.mixes import smart, wave
     from app.mixes.core import schedule_loop
     from app.plays import scrobbles_loop
@@ -52,6 +55,7 @@ async def lifespan(app: FastAPI):
     pool = WorkerPool(s.cfg.jobs.workers)
     tasks: list[asyncio.Task] = []
     if not s.disable_background:
+        await recover_flac_upgrades()
         n = await recover_stale()
         if n:
             log.info("re-queued %s interrupted jobs", n)

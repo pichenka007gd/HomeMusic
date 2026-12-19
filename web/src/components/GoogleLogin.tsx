@@ -5,7 +5,9 @@ import { Notice } from './ui';
 
 interface GoogleIdentity {
   initialize(options: { client_id: string; nonce: string; callback: (result: { credential: string }) => void }): void;
-  renderButton(element: HTMLElement, options: { theme: string; size: string; text: string; locale: string }): void;
+  renderButton(element: HTMLElement, options: {
+    theme: 'outline_dark'; shape: 'pill'; size: 'large'; text: 'continue_with'; width: string; locale: string;
+  }): void;
 }
 
 let loading: Promise<GoogleIdentity> | undefined;
@@ -13,7 +15,7 @@ let loading: Promise<GoogleIdentity> | undefined;
 function loadIdentity(): Promise<GoogleIdentity> {
   return loading ??= new Promise<GoogleIdentity>((resolve, reject) => {
     const script = document.createElement('script');
-    script.src = 'https://accounts.google.com/gsi/client';
+    script.src = 'https://accounts.google.com/gsi/client?hl=ru';
     script.async = true;
     script.onload = () => {
       const sdk = (window as Window & { google?: { accounts: { id: GoogleIdentity } } }).google?.accounts.id;
@@ -43,7 +45,10 @@ export function GoogleLogin({ clientId, onLogin }: { clientId: string; onLogin: 
         void api.googleWeb(credential).then(onLogin, (err) => setError(errorMessage(err)));
       } });
       element.replaceChildren();
-      sdk.renderButton(element, { theme: 'filled_black', size: 'large', text: 'continue_with', locale: 'ru' });
+      sdk.renderButton(element, {
+        theme: 'outline_dark', shape: 'pill', size: 'large', text: 'continue_with',
+        width: String(Math.min(element.clientWidth, 400)), locale: 'ru',
+      });
     }).catch((err) => {
       if (!ctl.signal.aborted) setError(errorMessage(err));
     });
@@ -51,8 +56,9 @@ export function GoogleLogin({ clientId, onLogin }: { clientId: string; onLogin: 
   }, [clientId, generation, onLogin]);
 
   return (
-    <div className="mt-3 flex flex-col items-center gap-2">
-      <div ref={target} />
+    <div className="mt-6 flex flex-col items-center gap-2">
+      {/* The cross-origin Google frame uses a light canvas even when its button is dark. */}
+      <div ref={target} className="flex w-full justify-center" style={{ colorScheme: 'light' }} />
       {error && <>
         <Notice kind="error">{error}</Notice>
         <button type="button" className="min-h-11 text-sm font-semibold text-accent" onClick={() => {

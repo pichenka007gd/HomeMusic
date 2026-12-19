@@ -24,6 +24,7 @@ object Preferences {
     private const val LOW_SECURITY = "low_security"
     private const val CLIENT_CERT = "client_cert"
     private const val BATTERY_OPTIMIZATION = "battery_optimization"
+    private const val SEND_LOGS = "homemusic_send_logs"
     private const val SERVER_ID = "server_id"
     private const val OPEN_SUBSONIC = "open_subsonic"
     private const val OPEN_SUBSONIC_EXTENSIONS = "open_subsonic_extensions"
@@ -435,6 +436,17 @@ object Preferences {
     @JvmStatic
     fun setServerSwitchableTimer() {
         App.getInstance().preferences.edit().putLong(NEXT_SERVER_SWITCH, System.currentTimeMillis()).apply()
+    }
+
+    /** Whether the app may send its log to the Hub; on by default, the local file stays either way. */
+    @JvmStatic
+    fun isLogUploadEnabled(): Boolean {
+        return App.getInstance().preferences.getBoolean(SEND_LOGS, true)
+    }
+
+    @JvmStatic
+    fun setLogUploadEnabled(enabled: Boolean) {
+        App.getInstance().preferences.edit().putBoolean(SEND_LOGS, enabled).apply()
     }
 
     @JvmStatic

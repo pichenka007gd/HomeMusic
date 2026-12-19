@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { Icon } from '../components/Icon';
 import { LikeButton } from '../components/LikeButton';
+import { GuestPlayerDownload, GuestPlayerLike, type GuestPlayerActions } from '../components/MiniPlayer';
 import { TrackMenuButton } from '../components/TrackMenu';
 import { Button, Cover, Empty, IconButton, Spinner, cx } from '../components/ui';
 import { fmtDuration, providerLabel } from '../lib/format';
@@ -27,7 +28,7 @@ import { canWave, seedKey, startWave, trackSeed, useWave } from '../lib/wave';
 /** The full player of the PWA in a plain browser (`/player`, from a tap on the mini player): the big cover, seek,
  * shuffle / repeat, ♥, ⋯ and the queue — a tap plays a track, ↑ moves it up, × takes it out. Inside the app the
  * player is the app's own. */
-export function PlayerPage() {
+export function PlayerPage({ guestActions }: { guestActions?: GuestPlayerActions } = {}) {
   const track = useListen((s) => s.track);
   const phase = useListen((s) => s.phase);
   const info = useListen((s) => s.info);
@@ -41,7 +42,7 @@ export function PlayerPage() {
   const index = useListen((s) => s.index);
   const context = useListen((s) => s.context);
   const dl = useListen((s) => (s.track ? s.downloads.get(s.track.ref) : undefined));
-  const canNext = useListen((s) => hasNext(s) || (s.repeat === 'all' && !s.context.startsWith('wave:')));
+  const canNext = useListen((s) => hasNext(s) || (s.context.startsWith('wave:') ? !!s.track?.guest : s.repeat === 'all'));
   const canPrev = useListen(hasPrev);
   const [scrub, setScrub] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
@@ -81,7 +82,7 @@ export function PlayerPage() {
       <div className="flex min-h-14 items-center gap-1 px-2">
         <IconButton icon="down" label="Свернуть" onClick={() => goBack('/home')} />
         <div className="min-w-0 flex-1 text-center text-xs uppercase tracking-wide text-muted">{contextLabel(context)}</div>
-        <TrackMenuButton track={{ ...track, nd_song_id: info?.nd_song_id }} inPlayer />
+        {track.guest ? <span className="w-11" /> : <TrackMenuButton track={{ ...track, nd_song_id: info?.nd_song_id }} inPlayer />}
       </div>
 
       <div className="px-6 pt-2">
@@ -113,14 +114,17 @@ export function PlayerPage() {
             )}
           </div>
         </div>
-        <LikeButton songId={info?.nd_song_id} refId={track.ref} title={track.title} data={{ ...track }} size={26} />
+        {track.guest ? guestActions && <>
+          <GuestPlayerLike actions={guestActions} title={track.title} size={26} />
+          <GuestPlayerDownload href={guestActions.downloadUrl} />
+        </> : <><LikeButton songId={info?.nd_song_id} refId={track.ref} title={track.title} data={{ ...track }} size={26} />
         {owned || dl ? (
           <span className="flex h-11 w-11 shrink-0 items-center justify-center text-accent" title={owned || dl === 'done' ? 'Есть в библиотеке' : 'В загрузках'}>
             <Icon name="check" size={22} stroke={2.6} />
           </span>
         ) : (
           <IconButton icon="download" label="Скачать" onClick={download} busy={busy} />
-        )}
+        )}</>}
       </div>
 
       {track.rec && (
@@ -193,7 +197,9 @@ export function PlayerPage() {
         />
       </div>
 
-      {canWave() && waveSeed && (
+      {track.guest ? guestActions?.waveByTrack && (
+        <div className="px-6 pt-4"><Button icon="wave" block onClick={guestActions.waveByTrack}>Моя волна по треку</Button></div>
+      ) : canWave() && waveSeed && (
         <div className="px-6 pt-4">
           <Button icon="wave" block disabled={starting !== null} busy={starting === seedKey(waveSeed)} onClick={() => void startWave(waveSeed, 'player')}>
             Моя волна по треку
@@ -251,7 +257,7 @@ function Queue({ queue, index, onWave }: { queue: readonly ListenTrack[]; index:
             </button>
             {i > index + 1 && <IconButton icon="back" label="Поднять выше" onClick={() => moveInQueue(i, i - 1)} size={18} className="w-9 rotate-90 text-muted" />}
             {i !== index && <IconButton icon="x" label="Убрать из очереди" onClick={() => removeFromQueue(i)} size={18} className="w-9 text-muted" />}
-            <TrackMenuButton track={t} className="w-9" inPlayer />
+            {!t.guest && <TrackMenuButton track={t} className="w-9" inPlayer />}
           </li>
         ))}
       </ul>

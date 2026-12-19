@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from 'react';
-import { api, errorMessage, isAbort, listenStreamUrl } from '../api/client';
+import { api, errorMessage, isAbort, listenStreamUrl, withQuery } from '../api/client';
 import type { LaunchOrigin, ListenOut } from '../api/types';
 import { startDownload } from './actions';
 import { hubEvents } from './events';
@@ -25,6 +25,7 @@ import { listeningAccount, newEventId, newLaunch, playEvent, routeContext, type 
 
 export interface ListenTrack {
   ref: string;
+  guest?: boolean;
   /** the library song, when the track is one: the Hub knows a playlist's song by this id (`idOf`) */
   nd_song_id?: string | null;
   /** a recommendation of the smart shuffle (`lib/smartShuffle.ts`): ✨ in the player and the queue; `label` — «Рекомендация
@@ -186,7 +187,7 @@ function accrue(p: OpenPlay) {
 
 function checkpoint() {
   const p = played;
-  if (!p?.started) return;
+  if (!p?.started || state.track?.guest) return;
   accrue(p);
   const snapshot = { ref: p.ref, context: p.context, playback_id: p.playbackId, device_id: deviceId,
     listened_ms: Math.round(p.listenedMs), nd_song_id: p.ndSongId, track_metadata: metadata(), account: p.account, updated_ms: Date.now(),
@@ -273,8 +274,14 @@ function metadata() {
 /** Sends `start` once the track sounds and the Hub has said what plays (not a preview). */
 function reportStart() {
   const p = played;
-  if (!p || p.started || state.track?.ref !== p.ref || !state.info || state.info.kind === 'preview') return;
+  if (!p || p.started || state.track?.ref !== p.ref) return;
   if (state.phase !== 'playing') return;
+  if (state.track.guest) {
+    p.started = true;
+    void guestHooks?.report('start', state.track, 0, state.duration, onWave());
+    return;
+  }
+  if (!state.info || state.info.kind === 'preview') return;
   p.started = true;
   p.ndSongId = state.info.nd_song_id;
   p.anchor = performance.now();
@@ -291,6 +298,10 @@ function reportEnd(ended = false, failed = false, interrupted = false) {
   const duration = state.duration || state.track.duration_s || 0;
   const position = ended ? duration : state.position;
   const kind = interrupted ? 'interrupted' : failed ? 'error' : ended || (duration > 0 && position >= duration * FINISH_SHARE) ? 'finish' : 'skip';
+  if (state.track.guest) {
+    if (kind === 'finish' || kind === 'skip') void guestHooks?.report(kind, state.track, position, duration, onWave());
+    return;
+  }
   const persisted = playEvent(kind, { ref: p.ref, nd_song_id: p.ndSongId }, { position_s: position, duration_s: duration || null, context: p.context, playback_id: p.playbackId, device_id: deviceId, listened_ms: Math.round(p.listenedMs), track_metadata: metadata(), account: p.account, launch_id: p.launch.id, launch_origin: p.launch.origin });
   if (persisted) try { localStorage.removeItem(OPEN_PLAY_KEY); } catch (e) { console.error('Could not close listening checkpoint', e); }
 }
@@ -338,7 +349,10 @@ function el(): HTMLAudioElement {
     if (state.repeat === 'one') start(state.queue, state.index, true);
     else if (hasNext(state)) start(state.queue, state.index + 1, true);
     else if (state.repeat === 'all' && !onWave()) start(state.queue, 0, true);
-    else set({ phase: 'ended' });
+    else {
+      set({ phase: 'ended' });
+      if (state.track?.guest && onWave()) refillGuestWave();
+    }
   });
   a.addEventListener('error', () => {
     if (a.getAttribute('src')) { reportEnd(false, true); set({ phase: 'error', error: state.error ?? 'Не удалось воспроизвести' }); }
@@ -368,13 +382,19 @@ function start(queue: readonly ListenTrack[], index: number, auto = false, posit
   resolving = ctl;
   pendingSeek = position;
   set({ track, queue, index, context: listContext, phase: autoplay ? 'resolving' : 'paused', info: null, error: null, position, duration: track.duration_s ?? 0 });
-  a.src = listenStreamUrl(track.ref);
+  const src = track.guest ? withQuery('/api/guest/audio', { ref: track.ref }) : listenStreamUrl(track.ref);
+  a.src = src;
   if (autoplay) play(a);
   else a.load();
   mediaSession(track);
   // the prefetch of this very track (it was next) is the request to wait for: don't abort it
   if (prefetching?.ref !== track.ref) prefetching?.ctl.abort();
   prefetching = null;
+  if (track.guest) {
+    if (track.ref.startsWith('nd:')) set({ info: { ref: track.ref, title: track.title, artist: track.artist,
+      kind: 'library', nd_song_id: track.ref.slice(3), stream_url: src } });
+    return;
+  }
   api.listen(track.ref, ctl.signal).then(
     (info) => {
       if (resolving !== ctl) return;
@@ -406,6 +426,7 @@ function refreshInfo() {
 
 /** Asks the Hub to pick the next track's file now (it remembers the pick), so it starts at once. */
 function prefetchNext() {
+  if (state.track?.guest) return;
   const nextTrack = state.queue[state.index + 1] ?? (state.repeat === 'all' && !onWave() ? state.queue[0] : undefined);
   if (!nextTrack || prefetching?.ref === nextTrack.ref) return;
   prefetching?.ctl.abort();
@@ -501,7 +522,7 @@ function startList(track: ListenTrack, queue?: readonly ListenTrack[], context?:
     start([list[at], ...shuffled(list.filter((_, i) => i !== at))], 0);
     // the smart shuffle chosen and this list is a playlist / «Понравившиеся»: the Hub orders it and puts recommendations
     // in, a moment after the tapped track has started (the plain shuffle plays until then)
-    if (smartChosen && smartHooks?.canStart()) {
+    if (!track.guest && smartChosen && smartHooks?.canStart()) {
       set({ smart: true });
       smartHooks.begin(list, list[at]);
     }
@@ -588,6 +609,31 @@ export function restoreListening(account: number | null) {
 
 const onWave = () => state.context.startsWith('wave:');
 
+type GuestHooks = {
+  report: (kind: 'start' | 'finish' | 'skip', track: ListenTrack, position: number, duration: number, wave: boolean) => Promise<void>;
+  refill: () => Promise<readonly ListenTrack[]>;
+};
+let guestHooks: GuestHooks | null = null;
+let refillingGuest = false;
+
+export function bindGuestPlayback(hooks: GuestHooks) {
+  guestHooks = hooks;
+  return () => {
+    if (state.track?.guest) stopListening();
+    guestHooks = null;
+  };
+}
+
+function refillGuestWave() {
+  if (!guestHooks || refillingGuest) return;
+  const track = state.track;
+  const launch = listLaunch;
+  refillingGuest = true;
+  void guestHooks.refill().then((tracks) => {
+    if (tracks.length && track === state.track && launch === listLaunch) replaceUpcoming(tracks);
+  }).finally(() => { refillingGuest = false; });
+}
+
 export function shuffled<T>(list: readonly T[]): T[] {
   const out = [...list];
   for (let i = out.length - 1; i > 0; i--) {
@@ -646,7 +692,7 @@ export function cycleShuffle() {
   if (onWave()) return;
   if (!state.shuffle) return setShuffle(true);
   if (state.smart) return setShuffle(false);
-  if (state.track && smartHooks?.canStart()) {
+  if (state.track && !state.track.guest && smartHooks?.canStart()) {
     smartChosen = true;
     setModes({});
     set({ smart: true });
@@ -783,6 +829,12 @@ export const hasPrev = (s: ListenState) => s.index > 0;
 /** Plays the next track of the queue; false at its end. */
 export function next(): boolean {
   if (hasNext(state)) start(state.queue, state.index + 1);
+  else if (state.track?.guest && onWave()) {
+    reportEnd();
+    audio?.pause();
+    set({ phase: 'ended' });
+    refillGuestWave();
+  }
   else if (state.repeat === 'all' && state.track && !onWave()) start(state.queue, 0);
   else return false;
   return true;

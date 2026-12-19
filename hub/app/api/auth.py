@@ -3,7 +3,7 @@ from secrets import token_urlsafe
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app import accounts, auth, mailer
+from app import accounts, auth, guest_profiles, mailer
 from app.api.schemas import (
     AuthOptionsOut,
     EmailCodeIn,
@@ -14,6 +14,7 @@ from app.api.schemas import (
     GoogleLoginOut,
     LoginIn,
     MeOut,
+    ProfileIn,
     RegisterIn,
 )
 from app.config import get_settings
@@ -32,7 +33,7 @@ def _google_web_origin() -> str:
 
 def me_out(user: User) -> MeOut:
     settings = get_settings()
-    return MeOut(id=user.id, username=user.nd_username, is_admin=user.is_admin,
+    return MeOut(id=user.id, username=user.nd_username, display_name=user.display_name, is_admin=user.is_admin,
                  public_music_url=settings.public_music_url, public_hub_url=settings.public_hub_url,
                  google_email=user.google_email, email=user.email)
 
@@ -69,7 +70,9 @@ async def google_web(body: GoogleIn, request: Request, response: Response,
     nonce = request.cookies.get(GOOGLE_NONCE_COOKIE)
     if not nonce:
         raise HTTPException(401, "Запрос входа через Google устарел, попробуйте ещё раз")
-    user, token, _ = await accounts.google_login(s, body.id_token, body.code, body.username, nonce=nonce)
+    user, token, _, created = await accounts.google_login(s, body.id_token, body.code, body.username, nonce=nonce)
+    if created:
+        await guest_profiles.transfer(s, request, response, user)
     auth.set_session_cookie(request, response, token)
     response.delete_cookie(GOOGLE_NONCE_COOKIE, path="/", secure=True, httponly=True, samesite="strict")
     response.headers["Cache-Control"] = "no-store"
@@ -88,6 +91,7 @@ async def login(body: LoginIn, request: Request, response: Response, s: AsyncSes
 async def register(body: RegisterIn, request: Request, response: Response,
                    s: AsyncSession = Depends(get_session, scope="function")):
     user, token = await accounts.register(s, body.code, body.username, body.password)
+    await guest_profiles.transfer(s, request, response, user)
     auth.set_session_cookie(request, response, token)
     return me_out(user)
 
@@ -101,6 +105,7 @@ async def email_code(body: EmailCodeIn):
 async def email_register(body: EmailRegisterIn, request: Request, response: Response,
                          s: AsyncSession = Depends(get_session, scope="function")):
     user, token = await accounts.register_by_email(s, body.email, body.code, body.username, body.password)
+    await guest_profiles.transfer(s, request, response, user)
     auth.set_session_cookie(request, response, token)
     return me_out(user)
 
@@ -108,7 +113,9 @@ async def email_register(body: EmailRegisterIn, request: Request, response: Resp
 @router.post("/google", response_model=GoogleLoginOut)
 async def google(body: GoogleIn, request: Request, response: Response,
                  s: AsyncSession = Depends(get_session, scope="function")):
-    user, token, password = await accounts.google_login(s, body.id_token, body.code, body.username)
+    user, token, password, created = await accounts.google_login(s, body.id_token, body.code, body.username)
+    if created:
+        await guest_profiles.transfer(s, request, response, user)
     auth.set_session_cookie(request, response, token)
     return GoogleLoginOut(**me_out(user).model_dump(), password=password)
 
@@ -133,4 +140,10 @@ async def logout(request: Request, response: Response, s: AsyncSession = Depends
 
 @router.get("/me", response_model=MeOut)
 async def me(user: User = Depends(auth.current_user)):
+    return me_out(user)
+
+
+@router.patch("/me", response_model=MeOut)
+async def update_profile(body: ProfileIn, user: User = Depends(auth.current_user)):
+    user.display_name = body.display_name
     return me_out(user)

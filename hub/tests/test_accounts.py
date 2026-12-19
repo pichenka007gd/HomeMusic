@@ -165,6 +165,50 @@ async def test_password_failures_leave_the_library_accessible(env, monkeypatch):
         assert response.status_code == 200, response.text
 
 
+async def test_display_name_is_private_to_account_and_does_not_change_login(env):
+    path = "/api/auth/me"
+    async with env["client"]() as another, env["client"]() as anonymous:
+        assert (await anonymous.patch(path, json={"display_name": "Подмена"})).status_code == 401
+        assert (await env["admin"].patch(path, json={"display_name": "одна\nстрока"})).status_code == 422
+        assert (await env["admin"].patch(path, json={"display_name": "а" * 41})).status_code == 422
+        result = (await env["admin"].patch(path, json={"display_name": "  Лесной кот  "})).json()
+        assert (result["username"], result["display_name"], result["is_admin"]) == ("admin", "Лесной кот", True)
+        assert (await another.post("/api/auth/login", json={"username": "boris", "password": "borispw"})).status_code == 200
+        assert (await another.get(path)).json()["display_name"] is None
+        assert (await another.post("/api/auth/login", json={"username": "admin", "password": "adminpw"})).status_code == 200
+        assert (await another.get(path)).json()["display_name"] == "Лесной кот"
+        assert (await another.patch(path, json={"display_name": None})).json()["display_name"] is None
+        assert (await env["admin"].get(path)).json()["display_name"] is None
+
+
+async def test_regular_account_api_quota_applies_to_sessions_but_not_admin(env, monkeypatch):
+    from app import auth
+
+    now = 200 * auth.API_DAY_SECONDS + 10
+    monkeypatch.setattr(auth, "time", lambda: now)
+    monkeypatch.setattr(auth, "API_BURST_LIMIT", 2)
+    monkeypatch.setattr(auth, "API_DAY_LIMIT", 3)
+    async with env["client"]() as c, env["client"]() as second:
+        for client in (c, second):
+            assert (await client.post("/api/auth/login", json={"username": "boris", "password": "borispw"})).status_code == 200
+        path = "/api/auth/me"
+        simultaneous = await asyncio.gather(c.get(path), second.get(path), c.get(path))
+        assert sorted(r.status_code for r in simultaneous) == [200, 200, 429]
+        limited = next(r for r in simultaneous if r.status_code == 429)
+        assert limited.headers["Retry-After"] == "110"
+        assert limited.headers["X-HomeMusic-Quota"] == "burst"
+        now += 120
+        assert (await second.get(path)).status_code == 200
+        limited = await c.get(path)
+        assert limited.status_code == 429 and "Дневной лимит" in limited.json()["detail"]
+        assert limited.headers["X-HomeMusic-Quota"] == "day"
+        assert int(limited.headers["Retry-After"]) == auth.API_DAY_SECONDS - 130
+        for _ in range(4):
+            assert (await env["admin"].get(path)).status_code == 200
+        now += auth.API_DAY_SECONDS
+        assert (await c.get(path)).status_code == 200
+
+
 async def test_search_history_is_shared_between_sessions_and_isolated_between_accounts(env):
     from app.events import bus
 
@@ -555,6 +599,49 @@ async def test_public_google_web_registers_once_without_disclosing_password(env)
         repeat = await c.post("/api/auth/google", json={"id_token": google_token()})
         assert repeat.status_code == 200 and repeat.json()["username"] == good.json()["username"]
         assert len(env["nd"]["users"]) == 3
+
+
+async def test_guest_cookie_separates_same_ip_and_only_registration_transfers_activity(env):
+    from sqlalchemy import select
+
+    from app.config import get_settings
+    from app.db import session_scope
+    from app.guest_profiles import COOKIE
+    from app.models import GuestProfile, PlayEvent, User
+    from app.security import hash_token
+
+    settings = get_settings()
+    settings.public_guest_enabled = settings.google_open_signup = True
+    settings.public_hub_url = origin = "https://hub.test"
+    headers = {"Origin": origin}
+    track = {"ref": "dz:100", "title": "Трек", "artist": "Артист"}
+    async with env["client"](origin) as c, env["client"](origin) as other:
+        assert (await c.post("/api/guest/profile", headers={"Origin": "https://other.test"})).status_code == 403
+        assert (await c.post("/api/guest/profile")).status_code == 200
+        token = c.cookies[COOKIE]
+        assert (await c.put("/api/guest/favorite", json={**track, "liked": True})).json() == {"favorites": [track]}
+        assert (await c.post("/api/guest/events", json={**track, "kind": "finish", "wave": True})).status_code == 200
+        assert (await other.post("/api/guest/profile")).json() == {"favorites": []}
+        assert other.cookies[COOKIE] != token
+        assert (await other.get("/api/nd/home")).status_code == 401
+
+        assert (await c.post("/api/auth/login", json={"username": "boris", "password": "borispw"})).status_code == 200
+        assert c.cookies[COOKIE] == token
+        await c.post("/api/auth/logout")
+        nonce = (await c.post("/api/auth/google/web/nonce", headers=headers)).json()["nonce"]
+        r = await c.post("/api/auth/google/web", headers=headers, json={"id_token": google_token(nonce=nonce)})
+        assert r.status_code == 200, r.text
+        new_id = r.json()["id"]
+        assert COOKIE not in c.cookies
+
+        async with session_scope() as s:
+            assert await s.get(GuestProfile, hash_token(token)) is None
+            assert await s.get(GuestProfile, hash_token(other.cookies[COOKIE])) is not None
+            existing = await s.scalar(select(User.id).where(User.nd_username == "boris"))
+            found = (await s.scalars(select(PlayEvent).where(PlayEvent.user_id.in_([new_id, existing])))).all()
+            assert {(e.user_id, e.kind, e.context) for e in found} == {
+                (new_id, "finish", "guest:wave"), (new_id, "like", "guest:transfer")}
+            assert next(e for e in found if e.kind == "like").target_data == {"title": "Трек", "artist": "Артист"}
 
 
 async def test_link_google_to_a_password_account(env):

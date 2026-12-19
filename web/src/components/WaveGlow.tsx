@@ -25,7 +25,7 @@ const css = (c: RGB, a: number) =>
   `rgba(${Math.round(c[0] * 255)},${Math.round(c[1] * 255)},${Math.round(c[2] * 255)},${a})`;
 
 /** The living soft blob of «Моя волна» (`WaveHero`, desktop only): a fragment shader drawn at half resolution and stretched, stopped while the
- * card is off screen or the page is hidden. Without WebGL (or after a lost context) a still soft radial gradient. */
+ * card is off screen or the page is hidden. Without WebGL (or after a lost context) it uses a soft radial gradient. */
 export function WaveGlow({ playing, cover, center = [0.5, 0.5], zoom = 0.9, className, style }: Props) {
   const wrap = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -159,7 +159,7 @@ export function WaveGlow({ playing, cover, center = [0.5, 0.5], zoom = 0.9, clas
   const [a, b] = DEFAULT_COLORS;
   const still = `radial-gradient(circle at ${center[0] * 100}% ${(1 - center[1]) * 100}%, ${css(a, 0.55)} 0, ${css(b, 0.35)} 28%, transparent 58%)`;
   return (
-    <div ref={wrap} className={className} aria-hidden="true" style={fallback ? { ...style, background: still } : style}>
+    <div ref={wrap} className={`${className ?? ''}${playing ? '' : ' wave-glow-idle'}`} aria-hidden="true" style={fallback ? { ...style, background: still } : style}>
       {!fallback && <canvas ref={canvas} className="block h-full w-full" />}
     </div>
   );
