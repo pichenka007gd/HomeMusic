@@ -59,6 +59,8 @@ class AuthOptionsOut(BaseModel):
     guest_enabled: bool = False
     # the public address of the Navidrome these accounts are for: the app offers registration only for it
     music_url: str = ""
+    # the LAN address of the same Navidrome: the phone streams from it at home instead of round-tripping the internet
+    music_local_url: str = ""
 
 
 class RegisterIn(BaseModel):

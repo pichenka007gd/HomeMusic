@@ -471,7 +471,8 @@ class HomeLogin private constructor(private val fragment: Fragment, private val 
 
     private fun signInWithCleanSession(user: String, password: String) {
         val existing = saved.firstOrNull { LocalServers.same(it.address, server) && it.username == user }
-        val local: String? = null
+        val local: String? = existing?.localAddress?.takeIf { it.isNotBlank() }
+            ?: options?.musicLocalUrl?.takeIf { it.isNotBlank() && !LocalServers.same(it, server) }
         val account = Server(
             serverId = existing?.serverId ?: UUID.randomUUID().toString(),
             serverName = existing?.serverName ?: "HomeMusic",

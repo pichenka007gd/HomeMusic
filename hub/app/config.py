@@ -169,6 +169,8 @@ class Settings(BaseSettings):
     static_dir: Path = Path(__file__).parent / "static"
 
     navidrome_url: str = "http://navidrome:4533"
+    # What a phone on the home network should use for the same Navidrome (the app switches to it when reachable).
+    navidrome_local_url: str = ""
     navidrome_admin_user: str = "admin"
     navidrome_admin_password: str = ""
 

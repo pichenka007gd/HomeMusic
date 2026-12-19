@@ -49,6 +49,8 @@ class HubAuthOptions {
     @SerializedName("google_client_id") var googleClientId: String? = null
     /** Public address of the music server these accounts are for. */
     @SerializedName("music_url") var musicUrl: String? = null
+    /** The same Navidrome on the home network: streamed directly at home, no internet round trip. */
+    @SerializedName("music_local_url") var musicLocalUrl: String? = null
 }
 
 /** A registration letter went out (`POST /api/auth/email/code`). */

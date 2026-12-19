@@ -43,6 +43,7 @@ async def options():
     settings = get_settings()
     return AuthOptionsOut(invites=True, email_signup=mailer.configured(),
                           google_client_id=settings.google_client_id or None, music_url=settings.public_music_url,
+                          music_local_url=settings.navidrome_local_url,
                           google_web_enabled=bool(_google_web_origin()),
                           guest_enabled=settings.public_guest_enabled)
 
