@@ -229,20 +229,15 @@
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintTop_toBottomOf="@+id/exo_progress" />
 
-    <androidx.media3.ui.DefaultTimeBar
+    <com.eddyizm.tempus.homemusic.WaveTimeBar
         android:id="@id/exo_progress"
         android:layout_width="0dp"
-        android:layout_height="wrap_content"
-        android:layout_marginStart="16dp"
-        android:layout_marginEnd="16dp"
-        app:bar_height="2dp"
-        app:buffered_color="?attr/colorOnSecondaryContainer"
+        android:layout_height="48dp"
+        android:layout_marginStart="12dp"
+        android:layout_marginEnd="12dp"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintTop_toBottomOf="@+id/player_artist_name_label"
-        app:played_color="?attr/colorOnPrimaryContainer"
-        app:scrubber_color="?attr/colorOnPrimaryContainer"
-        app:unplayed_color="?attr/colorPrimaryContainer" />
+        app:layout_constraintTop_toBottomOf="@+id/player_artist_name_label" />
 
     <TextView
         android:id="@+id/exo_duration"

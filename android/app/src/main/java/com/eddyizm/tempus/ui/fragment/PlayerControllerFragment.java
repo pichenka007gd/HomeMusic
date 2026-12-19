@@ -357,6 +357,7 @@ public class PlayerControllerFragment extends Fragment {
     }
 
     private void setMetadata(MediaMetadata mediaMetadata) {
+        PlayerSeekBar.setCurve(bind.getRoot(), (mediaMetadata.title != null ? mediaMetadata.title : "") + "|" + (mediaMetadata.artist != null ? mediaMetadata.artist : ""));
         if (bind == null || (com.eddyizm.tempus.lan.LanRemoteSession.isActive() && !renderingRemote)) return;
         String type = mediaMetadata.extras != null ? mediaMetadata.extras.getString("type") : null;
 

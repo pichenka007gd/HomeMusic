@@ -1,5 +1,6 @@
 package com.eddyizm.tempus.homemusic
 
+import android.view.View
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.DefaultTimeBar
 import com.google.android.material.color.MaterialColors
@@ -17,10 +18,17 @@ object PlayerSeekBar {
     const val BUFFERED_SHARE = 0.45f
 
     @JvmStatic
-    fun style(bar: DefaultTimeBar) {
+    fun style(bar: View?) {
+        if (bar !is DefaultTimeBar) return  // the wave bar draws its own colors
         val played = MaterialColors.getColor(bar, R.attr.colorOnPrimaryContainer)
         val unplayed = MaterialColors.getColor(bar, R.attr.colorPrimaryContainer)
         bar.setBufferedColor(bufferedColor(played, unplayed))
+    }
+
+    /** Gives the wave its stable curve for this track. */
+    @JvmStatic
+    fun setCurve(root: View?, text: String?) {
+        (root?.findViewById<View>(R.id.exo_progress) as? WaveTimeBar)?.setCurve(text)
     }
 
     /** The opaque color [BUFFERED_SHARE] of the way from [unplayed] to [played] (ARGB, channel by channel). */

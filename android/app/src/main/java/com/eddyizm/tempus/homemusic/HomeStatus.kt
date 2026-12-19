@@ -1,5 +1,6 @@
 package com.eddyizm.tempus.homemusic
 
+import android.os.SystemClock
 import android.view.View
 import com.eddyizm.tempus.ui.activity.MainActivity
 import java.lang.ref.WeakReference
@@ -15,11 +16,15 @@ object HomeStatus {
     private const val DOWNLOAD = "download"
     private const val SYNC = "sync"
 
-    private class Item(val priority: Int, val label: String, val metrics: String, val percent: Int, val indeterminate: Boolean)
+    private class Item(
+        val priority: Int, val label: String, val done: Long, val total: Long, val speed: Long,
+        val at: Long, val percent: Int, val indeterminate: Boolean,
+    )
 
     private val items = HashMap<String, Item>()
 
     @Volatile private var activity: WeakReference<MainActivity>? = null
+    @Volatile private var ticking = false
 
     @JvmStatic
     fun attach(activity: MainActivity) {
@@ -36,7 +41,7 @@ object HomeStatus {
     /** The APK is coming down: [speed] is bytes per second, [total] is 0 when the size is unknown. */
     @JvmStatic
     fun onUpdate(done: Long, total: Long, speed: Long) {
-        show(UPDATE, 3, "Скачиваю обновление", details(done, total, speed), percentOf(done, total), total <= 0)
+        show(UPDATE, 3, "Скачиваю обновление", done, total, speed, percentOf(done, total), total <= 0)
     }
 
     @JvmStatic
@@ -47,7 +52,7 @@ object HomeStatus {
     fun onDownload(title: String?, percent: Float, done: Long, total: Long, speed: Float) {
         val name = title?.takeIf { it.isNotBlank() } ?: "трек"
         val known = percent >= 0 && total > 0
-        show(DOWNLOAD, 2, "Скачиваю: $name", details(done, total, speed.toLong()),
+        show(DOWNLOAD, 2, "Скачиваю: $name", done, total, speed.toLong(),
             if (known) percent.toInt() else -1, !known)
     }
 
@@ -58,14 +63,17 @@ object HomeStatus {
     @JvmStatic
     fun onSync(what: String = "") {
         val tail = what.takeIf { it.isNotBlank() }?.let { " · $it" } ?: ""
-        show(SYNC, 1, "Синхронизация с сервером$tail", "", -1, true)
+        show(SYNC, 1, "Синхронизация с сервером$tail", -1, 0, 0, -1, true)
     }
 
     @JvmStatic
     fun syncDone() = hide(SYNC)
 
-    private fun show(key: String, priority: Int, label: String, metrics: String, percent: Int, indeterminate: Boolean) {
-        synchronized(items) { items[key] = Item(priority, label, metrics, percent, indeterminate) }
+    private fun show(key: String, priority: Int, label: String, done: Long, total: Long, speed: Long,
+                     percent: Int, indeterminate: Boolean) {
+        synchronized(items) {
+            items[key] = Item(priority, label, done, total, speed, SystemClock.elapsedRealtime(), percent, indeterminate)
+        }
         render()
     }
 
@@ -91,11 +99,23 @@ object HomeStatus {
                 label.isSelected = false
                 label.post { label.isSelected = true }
             }
-            strip.homemusicStatusMetrics.text = top.metrics
-            strip.homemusicStatusMetrics.visibility = if (top.metrics.isBlank()) View.GONE else View.VISIBLE
+            // Between real samples the numbers keep moving: speed is the slope, so the size is extrapolated.
+            val now = SystemClock.elapsedRealtime()
+            val moving = top.speed > 0 && top.at > 0 && now - top.at < 30_000
+            val done = if (moving) (top.done + top.speed * (now - top.at) / 1000).coerceAtMost(if (top.total > 0) top.total else Long.MAX_VALUE) else top.done
+            val metrics = details(done, top.total, top.speed)
+            strip.homemusicStatusMetrics.text = metrics
+            strip.homemusicStatusMetrics.visibility = if (metrics.isBlank()) View.GONE else View.VISIBLE
             val bar = strip.homemusicStatusProgress
             bar.isIndeterminate = top.indeterminate
-            if (!top.indeterminate) bar.progress = top.percent.coerceIn(0, 100)
+            if (!top.indeterminate) {
+                val percent = if (top.total > 0) (done * 100 / top.total).toInt() else top.percent
+                bar.progress = percent.coerceIn(0, 100)
+            }
+            if (moving && !ticking) {
+                ticking = true
+                HomeMusic.main.postDelayed({ ticking = false; render() }, 200)
+            }
         }
     }
 
