@@ -10,6 +10,7 @@ import com.eddyizm.tempus.model.Favorite;
 import com.eddyizm.tempus.subsonic.base.ApiResponse;
 import com.eddyizm.tempus.util.FavoriteRegistry;
 import com.eddyizm.tempus.homemusic.FavoriteRetryTokens;
+import com.eddyizm.tempus.homemusic.HomeMusic;
 import com.eddyizm.tempus.subsonic.models.ResponseStatus;
 
 import java.util.ArrayList;
@@ -52,6 +53,7 @@ public class FavoriteRepository {
 
     public void star(String id, String albumId, String artistId, StarCallback starCallback) {
         FavoriteRegistry.Record record = remember(id, albumId, artistId, true);
+        if (throughHub(record, id, albumId, artistId, true, starCallback)) return;
 
         App.getSubsonicClientInstance(false)
                 .getMediaAnnotationClient()
@@ -79,6 +81,7 @@ public class FavoriteRepository {
 
     public void unstar(String id, String albumId, String artistId, StarCallback starCallback) {
         FavoriteRegistry.Record record = remember(id, albumId, artistId, false);
+        if (throughHub(record, id, albumId, artistId, false, starCallback)) return;
 
         App.getSubsonicClientInstance(false)
                 .getMediaAnnotationClient()
@@ -102,6 +105,25 @@ public class FavoriteRepository {
                         retryOrWithdraw(record, starCallback);
                     }
                 });
+    }
+
+    // A song ♥ belongs to the Hub: it stores the decision and stars the song in Navidrome itself.
+    // Albums and artists keep the plain Subsonic call. A failure goes to the caller's retry queue.
+    private static boolean throughHub(FavoriteRegistry.Record record, String id, String albumId, String artistId,
+                                      boolean liked, StarCallback starCallback) {
+        if (id == null || albumId != null || artistId != null) return false;
+        return HomeMusic.likeThroughHub(id, liked, new StarCallback() {
+            @Override
+            public void onSuccess() {
+                FavoriteRegistry.accept(record);
+                starCallback.onSuccess();
+            }
+
+            @Override
+            public void onError() {
+                retryOrWithdraw(record, starCallback);
+            }
+        });
     }
 
     public List<Favorite> getFavorites() {

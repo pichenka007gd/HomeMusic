@@ -714,6 +714,17 @@ object HubClient {
     fun mixToday(): HubMixToday =
         call({ Request.Builder().url("$it/api/mixes/today").build() }) { parse(it, HubMixToday::class.java) }
 
+    /** ♥/♡ of a library song: the Hub stores the decision and mirrors it to Navidrome. */
+    @JvmStatic
+    @WorkerThread
+    @Throws(IOException::class)
+    fun starSongs(songId: String, liked: Boolean, eventId: String, ts: String, client: String, context: String?) {
+        val body = gson.toJson(mapOf(
+            "song_ids" to listOf(songId), "unstar" to !liked, "event_id" to eventId,
+            "ts" to ts, "client" to client, "context" to context)).toRequestBody(JSON)
+        call({ Request.Builder().url("$it/api/star").post(body).build() }) { }
+    }
+
     /** The app log's new lines; the Hub appends them to this user's file. [request]: the admin's ask it answers. */
     @JvmStatic
     @WorkerThread

@@ -3,6 +3,7 @@ package com.eddyizm.tempus.ui.fragment;
 import android.content.ComponentName;
 import android.content.Intent;
 import android.net.Uri;
+import android.content.Context;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -36,6 +37,7 @@ import com.eddyizm.tempus.helper.recyclerview.CustomLinearSnapHelper;
 import com.eddyizm.tempus.helper.recyclerview.DotsIndicatorDecoration;
 import com.eddyizm.tempus.homemusic.HomeAlbumCards;
 import com.eddyizm.tempus.homemusic.HomeMixCards;
+import com.eddyizm.tempus.homemusic.HubLog;
 import com.eddyizm.tempus.homemusic.HubWave;
 import com.eddyizm.tempus.interfaces.ClickCallback;
 import com.eddyizm.tempus.model.Download;
@@ -84,6 +86,9 @@ import java.util.stream.Collectors;
 @UnstableApi
 public class HomeTabMusicFragment extends Fragment implements ClickCallback {
     private static final String TAG = "HomeFragment";
+    /** One automatic starred-sync pass per this interval; the queue itself skips what is already downloaded. */
+    private static final long STARRED_AUTO_SYNC_MS = 10 * 60 * 1000L;
+    private long lastStarredAutoSync;
 
     private FragmentHomeTabMusicBinding bind;
     private MainActivity activity;
@@ -317,6 +322,33 @@ public class HomeTabMusicFragment extends Fragment implements ClickCallback {
         bind.gridTracksPreTextView.setOnClickListener(view -> showPopupMenu(view, R.menu.filter_top_songs_popup_menu));
     }
 
+    /** Starred songs are downloaded at once: no «found tracks» card, no second tap. */
+    private void autoSyncStarredSongs(List<Child> songs) {
+        long now = System.currentTimeMillis();
+        if (now - lastStarredAutoSync < STARRED_AUTO_SYNC_MS) return;
+        Context context = getContext();
+        if (context == null) return;
+        lastStarredAutoSync = now;
+        int started = 0;
+        if (Preferences.getDownloadDirectoryUri() == null) {
+            DownloaderManager manager = DownloadUtil.getDownloadTracker(context);
+            for (Child song : songs) {
+                if (!manager.isDownloaded(song.getId())) {
+                    manager.download(MappingUtil.mapDownload(song), new Download(song));
+                    started++;
+                }
+            }
+        } else {
+            for (Child song : songs) {
+                if (ExternalAudioReader.getUri(song) == null) {
+                    ExternalAudioWriter.downloadToUserDirectory(context, song);
+                    started++;
+                }
+            }
+        }
+        HubLog.i("HomeSync", "starred songs: " + started + " of " + songs.size() + " queued for download");
+    }
+
     private void initSyncStarredView() {
         if (Preferences.isStarredSyncEnabled()) {
             homeViewModel.getAllStarredTracks().observe(getViewLifecycleOwner(), new Observer<List<Child>>() {
@@ -347,35 +379,8 @@ public class HomeTabMusicFragment extends Fragment implements ClickCallback {
                             }
                         }
 
-                        if (songsToSyncCount > 0) {
-                            bind.homeSyncStarredCard.setVisibility(View.VISIBLE);
-
-                            StringBuilder displayText = new StringBuilder();
-                            if (!toSyncSample.isEmpty()) {
-                                displayText.append(String.join(", ", toSyncSample));
-                                if (songsToSyncCount > 3) {
-                                    displayText.append("...");
-                                }
-                            }
-
-                            String countText = getResources().getQuantityString(
-                                    R.plurals.home_sync_starred_songs_count,
-                                    songsToSyncCount,
-                                    songsToSyncCount
-                            );
-
-                            if (displayText.length() > 0) {
-                                bind.homeSyncStarredTracksToSync.setText(displayText.toString() + "\n" + countText);
-                            } else {
-                                bind.homeSyncStarredTracksToSync.setText(countText);
-                            }
-
-                            if (getActivity() != null) {
-                                getActivity().runOnUiThread(() -> reorder());
-                            }
-                        } else {
-                            bind.homeSyncStarredCard.setVisibility(View.GONE);
-                        }
+                        bind.homeSyncStarredCard.setVisibility(View.GONE);
+                        if (songsToSyncCount > 0) autoSyncStarredSongs(songs);
                     }
                 }
             });
