@@ -1,5 +1,6 @@
 package com.eddyizm.tempus.homemusic
 
+import android.content.Context
 import android.os.Build
 import com.eddyizm.tempus.BuildConfig
 import com.eddyizm.tempus.util.Preferences
@@ -11,7 +12,9 @@ object HubLogSender {
 
     /** One pass over the log files; false when the Hub did not take the tail (it is retried later). */
     @JvmStatic
-    fun send(): Boolean {
+    fun send(context: Context): Boolean {
+        // the worker may be the first thing to run in a fresh process
+        HubLog.install(context.applicationContext)
         if (!HubConfig.isEnabled() || !Preferences.isLogUploadEnabled()) return true
         val request = runCatching { HubClient.logRequest() }.getOrNull()
         val batches = HubLog.batches()

@@ -105,6 +105,12 @@ object HomeMusic {
         HubEvents.start(activity)
         HubNotifier.consumePendingSync(activity)
         HubUpdater.checkOnStart(activity)
+        // An admin may have asked for this phone's log while the event stream was closed: check at once,
+        // the 15-minute sync would otherwise be the only way to notice it.
+        io.execute {
+            runCatching { if (HubClient.logRequest() != null) HubLogWorker.requestUpload(activity.applicationContext, immediate = true) }
+                .onFailure { HubLog.d(TAG, "Log request: ${it.message}") }
+        }
     }
 
     @JvmStatic
