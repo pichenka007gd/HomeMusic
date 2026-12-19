@@ -16,6 +16,7 @@ import androidx.media3.exoplayer.scheduler.Requirements;
 import androidx.media3.exoplayer.scheduler.Scheduler;
 
 import com.eddyizm.tempus.R;
+import com.eddyizm.tempus.homemusic.HomeStatus;
 import com.eddyizm.tempus.util.DownloadUtil;
 
 import java.util.List;
@@ -89,6 +90,7 @@ public class DownloaderService extends androidx.media3.exoplayer.offline.Downloa
                 .filter(d -> !DownloaderManager.isAutomatic(d.request.data))
                 .collect(Collectors.toList());
         if (manual.isEmpty()) {
+            HomeStatus.downloadIdle();
             // Android requires a foreground notification while Media3 is running.
             return new NotificationCompat.Builder(this, DownloadUtil.DOWNLOAD_NOTIFICATION_CHANNEL_ID)
                     .setContentTitle(getString(R.string.homemusic_offline_sync_notification))
@@ -116,6 +118,17 @@ public class DownloaderService extends androidx.media3.exoplayer.offline.Downloa
                     currentTrack = trackTitlesCache.get(d.request.id);
                     if (currentTrack != null) break;
                 }
+            }
+        }
+
+        // the in-app strip: what is coming down, how fast, how much is left
+        for (Download d : manual) {
+            if (d.state == Download.STATE_DOWNLOADING) {
+                long done = d.getBytesDownloaded();
+                float percent = d.getPercentDownloaded();
+                long bytesTotal = percent > 0f ? Math.round(done * 100.0 / percent) : 0L;
+                HomeStatus.onDownload(currentTrack, percent, done, bytesTotal, currentSpeedBytesPerSec);
+                break;
             }
         }
 

@@ -13,18 +13,23 @@ import java.util.concurrent.TimeUnit
 /** Background poll of the Hub (every 15 minutes, the WorkManager minimum) for finished downloads; sends waiting listening events. */
 class HubSyncWorker(context: Context, params: WorkerParameters) : Worker(context, params) {
     override fun doWork(): Result {
+        HomeStatus.onSync("загрузки, лайки, лог")
         try {
-            HubNotifier.check(applicationContext)
-        } catch (e: Exception) {
-            // Offline or Hub down: the next period tries again.
-            HubLog.d(TAG, "Hub check failed: ${e.message}")
+            try {
+                HubNotifier.check(applicationContext)
+            } catch (e: Exception) {
+                // Offline or Hub down: the next period tries again.
+                HubLog.d(TAG, "Hub check failed: ${e.message}")
+            }
+            // listening events that could not go yet (offline): again now
+            runCatching { HubPlays.flushNow() }.onFailure { HubLog.d(TAG, "Play events: ${it.message}") }
+            CatalogFavorites.flushNow()
+            // the admin may have asked for this phone's log while the event stream was not open
+            runCatching { if (HubClient.logRequest() != null) HubLogWorker.requestUpload(applicationContext, immediate = true) }
+                .onFailure { HubLog.d(TAG, "Log request: ${it.message}") }
+        } finally {
+            HomeStatus.syncDone()
         }
-        // listening events that could not go yet (offline): again now
-        runCatching { HubPlays.flushNow() }.onFailure { HubLog.d(TAG, "Play events: ${it.message}") }
-        CatalogFavorites.flushNow()
-        // the admin may have asked for this phone's log while the event stream was not open
-        runCatching { if (HubClient.logRequest() != null) HubLogWorker.requestUpload(applicationContext, immediate = true) }
-            .onFailure { HubLog.d(TAG, "Log request: ${it.message}") }
         return Result.success()
     }
 

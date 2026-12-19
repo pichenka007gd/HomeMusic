@@ -100,6 +100,7 @@ object HomeMusic {
     @JvmStatic
     fun onStart(activity: MainActivity) {
         if (!HubConfig.isEnabled() || !DownloadRepair.isUserAuthenticated()) return
+        HomeStatus.attach(activity)
         HubPlays.refreshFavorites()
         CatalogFavorites.start()
         HubEvents.start(activity)
@@ -117,6 +118,7 @@ object HomeMusic {
     fun onStop() {
         if (!HubConfig.isEnabled()) return
         HubEvents.stop()
+        HomeStatus.detach()
     }
 
     /** Opens the Hub route an intent carries. Returns true when the intent was one of ours. */

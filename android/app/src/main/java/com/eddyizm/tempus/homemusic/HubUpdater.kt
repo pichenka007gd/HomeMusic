@@ -262,8 +262,20 @@ object HubUpdater {
         if (!downloading.compareAndSet(false, true)) return
         HubLog.i(TAG, "update ${release.versionName} found, downloading quietly")
         HomeMusic.io.execute {
-            val result = runCatching { fetchApk(activity.applicationContext, release, null) { _, _ -> } }
+            HomeStatus.onUpdate(0, release.size, 0)
+            var lastAt = System.currentTimeMillis()
+            var lastBytes = 0L
+            val result = runCatching {
+                fetchApk(activity.applicationContext, release, null) { done, total ->
+                    val now = System.currentTimeMillis()
+                    val speed = if (done > 0 && now > lastAt) (done - lastBytes) * 1000 / (now - lastAt) else 0L
+                    lastAt = now
+                    lastBytes = done.coerceAtLeast(0)
+                    HomeStatus.onUpdate(done.coerceAtLeast(0), total, speed)
+                }
+            }
             downloading.set(false)
+            HomeStatus.updateDone()
             HomeMusic.main.post {
                 result.onSuccess { file ->
                     val ready = File(file.parentFile, "ready-${release.versionName}.apk")

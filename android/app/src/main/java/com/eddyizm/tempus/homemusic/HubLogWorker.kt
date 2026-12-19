@@ -17,7 +17,14 @@ import java.util.concurrent.TimeUnit
  * admin request. «Отправлять логи на сервер» off leaves the files on the phone.
  */
 class HubLogWorker(context: Context, params: WorkerParameters) : Worker(context, params) {
-    override fun doWork(): Result = if (HubLogSender.send(applicationContext)) Result.success() else Result.retry()
+    override fun doWork(): Result {
+        HomeStatus.onSync("отправляю лог")
+        return try {
+            if (HubLogSender.send(applicationContext)) Result.success() else Result.retry()
+        } finally {
+            HomeStatus.syncDone()
+        }
+    }
 
     companion object {
         private const val WORK_DAILY = "homemusic_log_upload"

@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A small green strip above the content: update download, track download, sync. The progress fills the whole
+     strip from left to right behind the text; the strip is part of the layout, so it never covers the screen. -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/homemusic_status_bar"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:background="@color/homemusic_status_green"
+    android:visibility="gone">
+
+    <ProgressBar
+        android:id="@+id/homemusic_status_progress"
+        style="?android:attr/progressBarStyleHorizontal"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:indeterminateTint="#55FFFFFF"
+        android:max="100"
+        android:progress="0"
+        android:progressBackgroundTint="@android:color/transparent"
+        android:progressTint="#55FFFFFF" />
+
+    <TextView
+        android:id="@+id/homemusic_status_text"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:ellipsize="end"
+        android:maxLines="1"
+        android:paddingStart="12dp"
+        android:paddingTop="3dp"
+        android:paddingEnd="12dp"
+        android:paddingBottom="3dp"
+        android:textColor="@android:color/white"
+        android:textSize="11sp" />
+</FrameLayout>

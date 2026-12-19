@@ -7,9 +7,30 @@
     android:layout_height="match_parent"
     android:background="?attr/colorSurface">
 
-    <androidx.coordinatorlayout.widget.CoordinatorLayout
+    <LinearLayout
         android:layout_width="match_parent"
-        android:layout_height="match_parent">
+        android:layout_height="match_parent"
+        android:orientation="vertical">
+
+        <TextView
+            android:id="@+id/offline_mode_text_view"
+            style="@style/NoConnectionTextView"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center"
+            android:padding="2dp"
+            android:text="@string/activity_info_offline_mode"
+            android:textSize="11sp"
+            android:visibility="gone" />
+
+        <include
+            android:id="@+id/homemusic_status_bar"
+            layout="@layout/view_homemusic_status_bar" />
+
+        <androidx.coordinatorlayout.widget.CoordinatorLayout
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1">
 
         <LinearLayout
             android:layout_width="match_parent"
@@ -49,19 +70,8 @@
             app:behavior_peekHeight="@dimen/bottom_sheet_peek_height"
             app:layout_behavior="@string/bottom_sheet_behavior" />
 
-        <TextView
-            android:id="@+id/offline_mode_text_view"
-            style="@style/NoConnectionTextView"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:gravity="center"
-            android:layout_gravity="top"
-            android:padding="2dp"
-            android:text="@string/activity_info_offline_mode"
-            android:textSize="11sp"
-            android:visibility="gone" />
-
-    </androidx.coordinatorlayout.widget.CoordinatorLayout>
+        </androidx.coordinatorlayout.widget.CoordinatorLayout>
+    </LinearLayout>
 
     <com.google.android.material.navigation.NavigationView
         android:id="@+id/nav_view"
