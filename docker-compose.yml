@@ -209,6 +209,8 @@ services:
       MUSIC_ROOT: /music
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
       EMBEDDER_DEVICE: cpu
+      # torch spawns 18 threads; one glibc arena per thread leaves the freed weights scattered in the heap
+      MALLOC_ARENA_MAX: "2"
       EMBEDDER_CPU_THREADS: "18"
       EMBEDDER_BATCH: "2"
       EMBEDDER_CLIP_BATCH: "1"

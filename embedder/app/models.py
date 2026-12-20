@@ -1,6 +1,8 @@
 """Models: audio and text → L2-normalized vectors in one space. MuQ-MuLan (real) and a fake for tests."""
 
 import contextlib
+import ctypes
+import gc
 import hashlib
 import json
 import logging
@@ -236,6 +238,12 @@ class MuQMuLan:
         del self.model
         if self.device == "cuda":
             self._torch.cuda.empty_cache()
+            return
+        # CPU: the tensors are freed, but glibc keeps their pages in per-thread arenas; a reload would take them
+        # from there, and after a night of load/unload cycles the process sits at ~10 GB of dead heap.
+        gc.collect()
+        with contextlib.suppress(OSError, AttributeError):
+            ctypes.CDLL("libc.so.6").malloc_trim(0)
 
 
 def load_model(settings: Settings) -> Model:
