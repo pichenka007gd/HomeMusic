@@ -17,8 +17,10 @@ object HomeStatus {
     private const val SYNC = "sync"
 
     private class Item(
-        val priority: Int, val label: String, val done: Long, val total: Long, val speed: Long,
+        val key: String, val priority: Int, val label: String, val done: Long, val total: Long, val speed: Long,
         val at: Long, val percent: Int, val indeterminate: Boolean,
+        /** What the strip has already shown: the numbers never go backwards within one job. */
+        @Volatile var shown: Long,
     )
 
     private val items = HashMap<String, Item>()
@@ -72,7 +74,12 @@ object HomeStatus {
     private fun show(key: String, priority: Int, label: String, done: Long, total: Long, speed: Long,
                      percent: Int, indeterminate: Boolean) {
         synchronized(items) {
-            items[key] = Item(priority, label, done, total, speed, SystemClock.elapsedRealtime(), percent, indeterminate)
+            val previous = items[key]
+            // a new job (another batch, a new track, a new APK) starts from its own numbers; the same job only grows
+            val fresh = previous == null || previous.label != label || previous.total != total
+            val shown = if (fresh) done else maxOf(previous!!.shown, done)
+            items[key] = Item(key, priority, label, done, total, speed, SystemClock.elapsedRealtime(), percent,
+                indeterminate, shown)
         }
         render()
     }
@@ -102,7 +109,12 @@ object HomeStatus {
             // Between real samples the numbers keep moving: speed is the slope, so the size is extrapolated.
             val now = SystemClock.elapsedRealtime()
             val moving = top.speed > 0 && top.at > 0 && now - top.at < 30_000
-            val done = if (moving) (top.done + top.speed * (now - top.at) / 1000).coerceAtMost(if (top.total > 0) top.total else Long.MAX_VALUE) else top.done
+            val limit = if (top.total > 0) top.total else Long.MAX_VALUE
+            // never below what is already on screen: a fresh sample that lags behind the extrapolation waits for the
+            // real bytes to catch up instead of making the percent jump backwards
+            val target = if (moving) top.done + top.speed * (now - top.at) / 1000 else top.done
+            val done = maxOf(top.shown, target).coerceAtMost(limit)
+            top.shown = done
             val metrics = details(done, top.total, top.speed)
             strip.homemusicStatusMetrics.text = metrics
             strip.homemusicStatusMetrics.visibility = if (metrics.isBlank()) View.GONE else View.VISIBLE

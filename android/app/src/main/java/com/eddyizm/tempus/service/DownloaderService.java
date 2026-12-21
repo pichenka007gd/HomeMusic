@@ -121,15 +121,18 @@ public class DownloaderService extends androidx.media3.exoplayer.offline.Downloa
             }
         }
 
-        // the in-app strip: what is coming down, how fast, how much is left
+        // the in-app strip: the whole batch, so the numbers keep growing while one track replaces another
+        boolean downloading = false;
+        long done = 0;
+        long bytesTotal = 0;
         for (Download d : manual) {
-            if (d.state == Download.STATE_DOWNLOADING) {
-                long done = d.getBytesDownloaded();
-                float percent = d.getPercentDownloaded();
-                long bytesTotal = percent > 0f ? Math.round(done * 100.0 / percent) : 0L;
-                HomeStatus.onDownload(currentTrack, percent, done, bytesTotal, currentSpeedBytesPerSec);
-                break;
-            }
+            if (d.state == Download.STATE_DOWNLOADING) downloading = true;
+            done += d.getBytesDownloaded();
+            if (d.contentLength > 0) bytesTotal += d.contentLength;
+        }
+        if (downloading) {
+            float percent = bytesTotal > 0 ? (float) (done * 100.0 / bytesTotal) : -1f;
+            HomeStatus.onDownload(currentTrack, percent, done, bytesTotal, currentSpeedBytesPerSec);
         }
 
         String contentTitle = currentTrack != null
