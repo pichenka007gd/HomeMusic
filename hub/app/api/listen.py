@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import FileResponse, Response, StreamingResponse
 from starlette.background import BackgroundTask
 
-from app import listen, waveform
+from app import listen
 from app.api.schemas import ListenOut, ListenPrefetchIn, ListenPrefetchOut
 from app.auth import current_user
 from app.config import get_settings
@@ -49,22 +49,6 @@ async def prefetch(body: ListenPrefetchIn, user: User = Depends(current_user)):
     """The tracks on the user's screen, top first: the Hub picks their files in the background (replaces the
     previous list)."""
     return ListenPrefetchOut(queued=listen.prefetch(user.id, body.refs))
-
-
-@router.get("/waveform")
-async def waveform_of(ref: str, user: User = Depends(current_user)):
-    """The track's peaks for the player's seek bar; 404 when there is no file to read them from."""
-    import asyncio
-
-    c = await _choose(ref)
-    path = c.path or c.local
-    if path is None or not path.is_file():
-        raise HTTPException(404, "Волны нет")
-    try:
-        peaks = await asyncio.to_thread(waveform.peaks, path)
-    except Exception as e:
-        raise HTTPException(422, f"Не удалось прочитать волну: {e}") from e
-    return {"peaks": peaks, "duration_s": c.duration_s}
 
 
 @router.get("/stream")

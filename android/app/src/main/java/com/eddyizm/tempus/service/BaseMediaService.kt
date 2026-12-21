@@ -16,6 +16,7 @@ import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import androidx.media3.common.*
+import androidx.media3.exoplayer.audio.TeeAudioProcessor
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
@@ -24,6 +25,7 @@ import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.source.ShuffleOrder.DefaultShuffleOrder
+import com.eddyizm.tempus.homemusic.WaveTap
 import androidx.media3.session.*
 import androidx.media3.session.MediaSession.ControllerInfo
 import androidx.media3.extractor.metadata.icy.IcyInfo
@@ -103,6 +105,9 @@ open class BaseMediaService : MediaLibraryService(), MediaManager.QueueTarget {
                 lastResumeSaveAt = now
                 MediaManager.setResumePoint(player.currentMediaItem, player.currentPosition)
             }
+            // the waveform tap buckets the decoded PCM by track time; keep it anchored even when the
+            // player screen is closed and nobody else reports the position
+            WaveTap.positionMs = player.currentPosition
             updateWidget(player)
             widgetUpdateHandler.postDelayed(this, WIDGET_UPDATE_INTERVAL_MS)
         }
@@ -1145,7 +1150,7 @@ open class BaseMediaService : MediaLibraryService(), MediaManager.QueueTarget {
                 enableAudioTrackPlaybackParams: Boolean
             ): AudioSink {
                 return DefaultAudioSink.Builder(context)
-                    .setAudioProcessors(arrayOf(ReplayGainUtil.getAudioProcessor()))
+                    .setAudioProcessors(arrayOf(ReplayGainUtil.getAudioProcessor(), TeeAudioProcessor(WaveTap)))
                     .setEnableFloatOutput(enableFloatOutput)
                     .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
                     .build()

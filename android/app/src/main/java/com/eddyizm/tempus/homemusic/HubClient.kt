@@ -717,20 +717,6 @@ object HubClient {
     fun mixToday(): HubMixToday =
         call({ Request.Builder().url("$it/api/mixes/today").build() }) { parse(it, HubMixToday::class.java) }
 
-    /** The track's peaks for the seek bar (0..1), or null when the Hub has no file to read them from. */
-    @JvmStatic
-    @WorkerThread
-    fun waveform(ref: String): List<Float>? = try {
-        call({
-            Request.Builder().url("$it/api/listen/waveform?ref=" + java.net.URLEncoder.encode(ref, "UTF-8")).build()
-        }) {
-            val obj = JsonParser.parseString(it.body?.string().orEmpty()).asJsonObject
-            obj.getAsJsonArray("peaks")?.map { peak -> peak.asFloat }
-        }
-    } catch (e: HubException) {
-        null
-    }
-
     /** ♥/♡ of a library song: the Hub stores the decision and mirrors it to Navidrome. */
     @JvmStatic
     @WorkerThread

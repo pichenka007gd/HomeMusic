@@ -67,8 +67,7 @@ class WaveTimeBar @JvmOverloads constructor(
     private var dotGrow = 0f
     private var dotAnimator: ValueAnimator? = null
 
-    private var peaks = FloatArray(0)        // real peaks of the track, when the Hub has them
-    private var fallback = FloatArray(0)     // a stable curve by the track's name, until then
+    private var fallback = FloatArray(0)     // a stable curve by the track's name, until the first samples
     private var seed = 0
 
     init {
@@ -76,18 +75,12 @@ class WaveTimeBar @JvmOverloads constructor(
         isFocusable = true
     }
 
-    /** The real curve of the track: [values] are 0..1, [duration] is the track length. */
-    fun setPeaks(values: FloatArray?, duration: Long) {
-        peaks = values ?: FloatArray(0)
-        if (duration > 0) durationMs = duration
-        invalidate()
-    }
-
-    /** A stable curve for the current track when the Hub has no real peaks for it. */
+    /** A stable curve for the current track until the first decoded samples arrive. */
     fun setCurve(text: String?) {
         val next = (text ?: "").hashCode()
         if (next == seed && fallback.isNotEmpty()) return
         seed = next
+        WaveTap.startTrack()
         val rnd = java.util.Random((next.toLong() shl 32) xor next.toLong())
         val n = 900
         val raw = FloatArray(n) { 0.25f + rnd.nextFloat() * 0.75f }
@@ -105,6 +98,7 @@ class WaveTimeBar @JvmOverloads constructor(
     // --- TimeBar ---------------------------------------------------------------------------
 
     override fun setPosition(position: Long) {
+        WaveTap.positionMs = position
         val now = SystemClock.elapsedRealtime()
         if (position != positionMs) playing = true
         else if (now - positionAt > 1200) playing = false
@@ -117,6 +111,7 @@ class WaveTimeBar @JvmOverloads constructor(
 
     override fun setDuration(duration: Long) {
         durationMs = duration.coerceAtLeast(0)
+        WaveTap.setDuration(durationMs)
         invalidate()
     }
 
@@ -145,7 +140,7 @@ class WaveTimeBar @JvmOverloads constructor(
     }
 
     private fun peakAt(ms: Long): Float {
-        val source = if (peaks.isNotEmpty()) peaks else fallback
+        val source = WaveTap.snapshot ?: fallback
         if (source.isEmpty() || durationMs <= 0) return 0.5f
         val index = (ms.toFloat() / durationMs * (source.size - 1)).toInt().coerceIn(0, source.size - 1)
         return source[index]

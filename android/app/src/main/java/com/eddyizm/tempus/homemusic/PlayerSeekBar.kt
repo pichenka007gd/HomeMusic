@@ -25,12 +25,6 @@ object PlayerSeekBar {
         bar.setBufferedColor(bufferedColor(played, unplayed))
     }
 
-    /** The real peaks of the track, when the Hub has them. */
-    @JvmStatic
-    fun setPeaks(root: View?, values: List<Float>?, durationMs: Long) {
-        (root?.findViewById<View>(R.id.exo_progress) as? WaveTimeBar)?.setPeaks(values?.toFloatArray(), durationMs)
-    }
-
     /** Gives the wave its stable curve for this track. */
     @JvmStatic
     fun setCurve(root: View?, text: String?) {
