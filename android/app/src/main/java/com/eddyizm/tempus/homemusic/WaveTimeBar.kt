@@ -6,6 +6,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.RectF
+import android.net.Uri
 import android.os.SystemClock
 import android.util.AttributeSet
 import android.view.MotionEvent
@@ -68,6 +69,8 @@ class WaveTimeBar @JvmOverloads constructor(
     private var dotAnimator: ValueAnimator? = null
 
     private var fallback = FloatArray(0)     // a stable curve by the track's name, until the first samples
+    private var full: FloatArray? = null     // the whole track, decoded on the phone
+    private var trackId: String? = null
     private var seed = 0
 
     init {
@@ -75,11 +78,27 @@ class WaveTimeBar @JvmOverloads constructor(
         isFocusable = true
     }
 
+    /** The current track: the whole wave is decoded once and kept, so a seek anywhere shows real peaks. */
+    fun setTrack(context: Context, mediaId: String?, uri: Uri?) {
+        trackId = mediaId
+        full = null
+        WavePeaks.cancel()
+        invalidate()
+        if (mediaId.isNullOrEmpty()) return
+        WavePeaks.request(context, mediaId, uri) { peaks ->
+            if (trackId == mediaId) {
+                full = peaks
+                invalidate()
+            }
+        }
+    }
+
     /** A stable curve for the current track until the first decoded samples arrive. */
     fun setCurve(text: String?) {
         val next = (text ?: "").hashCode()
         if (next == seed && fallback.isNotEmpty()) return
         seed = next
+        full = null
         WaveTap.startTrack()
         val rnd = java.util.Random((next.toLong() shl 32) xor next.toLong())
         val n = 900
@@ -140,7 +159,7 @@ class WaveTimeBar @JvmOverloads constructor(
     }
 
     private fun peakAt(ms: Long): Float {
-        val source = WaveTap.snapshot ?: fallback
+        val source = full ?: WaveTap.snapshot ?: fallback
         if (source.isEmpty() || durationMs <= 0) return 0.5f
         val index = (ms.toFloat() / durationMs * (source.size - 1)).toInt().coerceIn(0, source.size - 1)
         return source[index]

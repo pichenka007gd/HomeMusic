@@ -1,5 +1,6 @@
 package com.eddyizm.tempus.homemusic
 
+import android.content.Context
 import android.view.View
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.DefaultTimeBar
@@ -23,6 +24,12 @@ object PlayerSeekBar {
         val played = MaterialColors.getColor(bar, R.attr.colorOnPrimaryContainer)
         val unplayed = MaterialColors.getColor(bar, R.attr.colorPrimaryContainer)
         bar.setBufferedColor(bufferedColor(played, unplayed))
+    }
+
+    /** The track whose whole wave is decoded on the phone. */
+    @JvmStatic
+    fun setTrack(root: View?, context: Context, mediaId: String?, uri: android.net.Uri?) {
+        (root?.findViewById<View>(R.id.exo_progress) as? WaveTimeBar)?.setTrack(context, mediaId, uri)
     }
 
     /** Gives the wave its stable curve for this track. */

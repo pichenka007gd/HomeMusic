@@ -359,6 +359,16 @@ public class PlayerControllerFragment extends Fragment {
     private void setMetadata(MediaMetadata mediaMetadata) {
         final android.view.View root = bind.getRoot();
         PlayerSeekBar.setCurve(root, (mediaMetadata.title != null ? mediaMetadata.title : "") + "|" + (mediaMetadata.artist != null ? mediaMetadata.artist : ""));
+        Player player = bind.nowPlayingMediaControllerView.getPlayer();
+        android.net.Uri uri = null;
+        String mediaId = null;
+        if (player != null && player.getCurrentMediaItem() != null) {
+            mediaId = player.getCurrentMediaItem().mediaId;
+            uri = player.getCurrentMediaItem().localConfiguration != null
+                    ? player.getCurrentMediaItem().localConfiguration.uri
+                    : player.getCurrentMediaItem().requestMetadata.mediaUri;
+        }
+        PlayerSeekBar.setTrack(root, requireContext(), mediaId, uri);
         if (bind == null || (com.eddyizm.tempus.lan.LanRemoteSession.isActive() && !renderingRemote)) return;
         String type = mediaMetadata.extras != null ? mediaMetadata.extras.getString("type") : null;
 
