@@ -1,2 +1,6 @@
 retention:
   search: 10
+# 2048 KiB/s = 2 MiB/s out (slskd counts in kibibytes)
+transfers:
+  upload:
+    speed_limit: 2048

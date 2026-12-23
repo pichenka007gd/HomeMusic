@@ -33,8 +33,8 @@ from app.net import Priority, PrioritySemaphore, in_background, priority_context
 log = logging.getLogger(__name__)
 
 LIGHT_DIR = "listen-light"  # under staging
-LIGHT_KBPS = 160
-HEAVY_KBPS = 192  # a file above this is re-encoded
+LIGHT_KBPS = 160  # default when `light_kbps` is not set; the copy's bitrate and the re-encode threshold
+HEAVY_KBPS = 192  # kept for older callers; the threshold is `light_kbps` itself
 MAX_BYTES = 2500 * 2**20
 ENCODERS = 3  # ffmpeg processes at once; background work takes all but one, which a user's request may take
 WAIT_S = 1.5  # a stream waits this long for a copy that is not ready, then serves the original
@@ -71,8 +71,13 @@ def copy_path(key: str) -> Path:
     return root() / (key + SUFFIX)
 
 
+def target_kbps() -> int:
+    """The copy's bitrate: a source at or below it is served as it is, so a 320 MP3 is never re-encoded to 320."""
+    return get_settings().cfg.light_kbps
+
+
 def is_heavy(kbps: int | None) -> bool:
-    return kbps is not None and kbps > HEAVY_KBPS
+    return kbps is not None and kbps > target_kbps()
 
 
 async def bitrate(src: Path, key: str, hint: int | None = None) -> int | None:
@@ -199,7 +204,7 @@ def ffmpeg_args(src: Path, out: Path) -> list[str]:
     made again has the same size: a client that has half of it cached keeps reading the same file)."""
     args = [ffmpeg_bin(), "-hide_banner", "-nostats", "-nostdin", "-loglevel", "error", "-y", "-i", str(src),
             "-map", "0:a:0", "-vn", "-map_metadata", "-1", "-fflags", "+bitexact", "-flags:a", "+bitexact",
-            "-c:a", "libopus", "-b:a", f"{LIGHT_KBPS}k", "-vbr", "on", "-application", "audio", "-f", "ogg", str(out)]
+            "-c:a", "libopus", "-b:a", f"{target_kbps()}k", "-vbr", "on", "-application", "audio", "-f", "ogg", str(out)]
     nice = shutil.which("nice")
     return [nice, "-n", "10", *args] if nice else args
 

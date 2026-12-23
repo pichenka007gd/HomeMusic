@@ -68,6 +68,19 @@ class WaveTimeBar @JvmOverloads constructor(
     private var dotGrow = 0f
     private var dotAnimator: ValueAnimator? = null
 
+    /** Redraws the caret between the player's own position reports: 30 FPS, so it moves instead of jumping. */
+    private var ticking = false
+    private val caretTicker = object : Runnable {
+        override fun run() {
+            if (!playing || scrubbing || durationMs <= 0 || !isAttachedToWindow) {
+                ticking = false
+                return
+            }
+            invalidate()
+            postDelayed(this, 33)
+        }
+    }
+
     private var fallback = FloatArray(0)     // a stable curve by the track's name, until the first samples
     private var full: FloatArray? = null     // the whole track, decoded on the phone
     private var trackId: String? = null
@@ -123,6 +136,10 @@ class WaveTimeBar @JvmOverloads constructor(
         else if (now - positionAt > 1200) playing = false
         positionMs = position.coerceAtLeast(0)
         positionAt = now
+        if (playing && !ticking) {
+            ticking = true
+            post(caretTicker)
+        }
         invalidate()
     }
 
@@ -134,7 +151,7 @@ class WaveTimeBar @JvmOverloads constructor(
         invalidate()
     }
 
-    override fun getPreferredUpdateDelay(): Long = 250
+    override fun getPreferredUpdateDelay(): Long = 33
 
     override fun setKeyTimeIncrement(time: Long) = Unit
 
@@ -202,7 +219,8 @@ class WaveTimeBar @JvmOverloads constructor(
             val grow = 1f + 0.6f * dotGrow
             canvas.drawCircle(if (scrubbing) caretX else caretX, centerY, dotRadius * grow, dotPaint)
         } else {
-            val half = height * (0.22f + 0.26f * peakAt(now))
+            // exactly the wave under it, so it never rises above the track and dips with a quiet moment
+            val half = (peakAt(now) * maxHalf).coerceAtLeast(height * 0.02f)
             head.set(caretX - headWidth / 2f, centerY - half, caretX + headWidth / 2f, centerY + half)
             canvas.drawRoundRect(head, headWidth, headWidth, headPaint)
         }
@@ -274,6 +292,8 @@ class WaveTimeBar @JvmOverloads constructor(
 
     override fun onDetachedFromWindow() {
         removeCallbacks(ticker)
+        removeCallbacks(caretTicker)
+        ticking = false
         dotAnimator?.cancel()
         super.onDetachedFromWindow()
     }

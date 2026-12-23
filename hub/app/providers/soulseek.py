@@ -45,6 +45,9 @@ _POLL_S = 0.5
 _HEALTH_TTL_S = 10
 _IMAGE_EXTS = {"jpg", "jpeg", "png", "webp"}
 _IMAGE_BYTES = 8 * 1024**2
+# What a peer's audio file may be, by `soulseek.format`: "lossy" takes anything but FLAC (a peer mostly has MP3;
+# the regular sources give Opus, which is why a lossless copy is not worth its 30 MB)
+_WANTED = {"any": ("flac", "mp3"), "flac": ("flac",), "mp3": ("mp3",), "lossy": ("mp3",)}
 _ALBUM_ART = ("cover", "folder", "album", "front", "albumart")
 _ARTIST_PREFIX = "soulseek-artist:v1:"
 _ARTIST_TTL = 3 * 86400
@@ -81,7 +84,7 @@ class RemoteFile:
             if extension not in _IMAGE_EXTS or not 0 < size <= _IMAGE_BYTES:
                 return None
         elif (extension not in ("flac", "mp3") or not 0 < size <= cfg.max_file_mb * 1024**2
-              or (cfg.format != "any" and extension != cfg.format)):
+              or extension not in _WANTED.get(cfg.format, ())):
             return None
         return cls(peer, filename, size, extension)
 

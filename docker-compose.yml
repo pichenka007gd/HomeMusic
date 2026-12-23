@@ -178,15 +178,17 @@ services:
           create_host_path: false
     logging: *logging
 
-  soulseek-search:
-    <<: *soulseek-pipeline
-    container_name: homemusic_soulseek_search
-    command: ["python", "-m", "app.library.soulseek_pipeline", "search"]
-
-  soulseek-download:
-    <<: *soulseek-pipeline
-    container_name: homemusic_soulseek_download
-    command: ["python", "-m", "app.library.soulseek_pipeline", "download"]
+  # FLAC hunting over Soulseek is off: the workers that searched peers and replaced library tracks with
+  # lossless copies are gone (they filled the disk). Regular downloads still use Soulseek through slskd.
+  # soulseek-search:
+  #   <<: *soulseek-pipeline
+  #   container_name: homemusic_soulseek_search
+  #   command: ["python", "-m", "app.library.soulseek_pipeline", "search"]
+  #
+  # soulseek-download:
+  #   <<: *soulseek-pipeline
+  #   container_name: homemusic_soulseek_download
+  #   command: ["python", "-m", "app.library.soulseek_pipeline", "download"]
 
   # Audio/text vectors (MuQ-MuLan) for mixes and «Моя волна» — MIXES.md, section 4.2. Only the compose network
   # reaches it (no published port): the Hub calls http://embedder:8090 (EMBEDDER_URL).

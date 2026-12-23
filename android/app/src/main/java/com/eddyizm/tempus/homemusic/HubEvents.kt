@@ -76,7 +76,13 @@ object HubEvents {
                             line.isEmpty() -> event = "message"
                             line.startsWith("event:") -> event = line.substring(6).trim()
                             line.startsWith("data:") -> when (event) {
-                                "download", "assistant", "library" -> {
+                                "download" -> {
+                                    // the server is fetching a track from a peer: show its progress in the strip
+                                    // instead of leaving the screen silent until the file is ready
+                                    serverDownload(line.substring(5).trim())
+                                    scheduleCheck()
+                                }
+                                "assistant", "library" -> {
                                     HubLog.d(TAG, "Event: $event")
                                     if (event == "library") HomeLibrary.libraryChanged()
                                     scheduleCheck()
@@ -102,6 +108,26 @@ object HubEvents {
                 break
             }
             backoff = (backoff * 2).coerceAtMost(60_000L)
+        }
+    }
+
+    /** A Hub download event: "Загрузка на сервер: artist — title, 42%" until the file is ready. */
+    private fun serverDownload(json: String) {
+        try {
+            val o = org.json.JSONObject(json)
+            val title = o.optString("title")
+            val artist = o.optString("artist")
+            val name = if (artist.isBlank()) title else "$artist — $title"
+            when (o.optString("status")) {
+                "queued", "searching", "downloading", "importing", "replacing" -> {
+                    val progress = o.optDouble("progress", -1.0)
+                    val percent = if (progress < 0) -1 else (progress * 100).toInt()
+                    HomeStatus.onServerDownload("Загрузка на сервер: $name", percent)
+                }
+                "done", "failed", "cancelled", "needs_review" -> HomeStatus.serverDownloadDone()
+            }
+        } catch (e: Exception) {
+            HubLog.w(TAG, "bad download event", e)
         }
     }
 

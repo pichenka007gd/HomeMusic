@@ -22,9 +22,9 @@ object HomeTraffic {
 
     private val memo = AtomicReference<Memo?>()
 
-    /** The setting is on (the default). */
+    /** Off by default: the server sends the track as it has it, and a transcode is only a cap the client asks for. */
     @JvmStatic
-    fun enabled(): Boolean = App.getInstance().preferences.getBoolean(PREF_ECONOMY, true)
+    fun enabled(): Boolean = App.getInstance().preferences.getBoolean(PREF_ECONOMY, false)
 
     /** Set by tests: the answer of [economy] without the app and the network. */
     @Volatile

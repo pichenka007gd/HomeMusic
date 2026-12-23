@@ -43,7 +43,7 @@ class SoulseekCfg(BaseModel):
     """Soulseek (slskd): a background source for library downloads only, never for listening (a peer's queue and
     the whole-file transfer take seconds to minutes). It is tried first and takes only files better than the
     regular sources give: FLAC by default."""
-    format: Literal["any", "flac", "mp3"] = "flac"
+    format: Literal["any", "flac", "mp3", "lossy"] = "flac"
     min_mp3_bitrate_kbps: int = Field(default=320, ge=0, le=320)
     min_flac_bit_depth: int = Field(default=0, ge=0, le=32)
     min_flac_sample_rate_hz: int = Field(default=0, ge=0, le=384_000)
@@ -143,6 +143,8 @@ class AnalyticsCfg(BaseModel):
 class AppConfig(BaseModel):
     """Contents of config.yaml."""
 
+    # the mobile copy's Opus bitrate; a source at or below it is served as it is
+    light_kbps: int = Field(default=160, ge=64, le=320)
     sources: SourcesCfg = SourcesCfg()
     hitmoz: HitmozCfg = HitmozCfg()
     hitmos_fm: HitmosFmCfg = HitmosFmCfg()

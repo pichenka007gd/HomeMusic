@@ -15,6 +15,7 @@ object HomeStatus {
     private const val UPDATE = "update"
     private const val DOWNLOAD = "download"
     private const val SYNC = "sync"
+    private const val SERVER = "server"
 
     private class Item(
         val key: String, val priority: Int, val label: String, val done: Long, val total: Long, val speed: Long,
@@ -60,6 +61,15 @@ object HomeStatus {
 
     @JvmStatic
     fun downloadIdle() = hide(DOWNLOAD)
+
+    /** The Hub is fetching a track the user picked from a peer: it starts playing once the server has the file. */
+    @JvmStatic
+    fun onServerDownload(label: String, percent: Int) {
+        show(SERVER, 2, label, 0, 0, 0, percent.coerceIn(0, 100), percent < 0)
+    }
+
+    @JvmStatic
+    fun serverDownloadDone() = hide(SERVER)
 
     /** Waiting for the Hub: likes, the log, finished downloads. */
     @JvmStatic
