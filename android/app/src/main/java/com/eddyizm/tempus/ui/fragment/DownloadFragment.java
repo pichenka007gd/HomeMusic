@@ -2,6 +2,8 @@ package com.eddyizm.tempus.ui.fragment;
 
 import android.content.ComponentName;
 import android.os.Bundle;
+import android.text.Editable;
+import android.text.TextWatcher;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
@@ -20,6 +22,7 @@ import androidx.recyclerview.widget.LinearLayoutManager;
 
 import com.eddyizm.tempus.R;
 import com.eddyizm.tempus.databinding.FragmentDownloadBinding;
+import com.eddyizm.tempus.homemusic.LocalSearch;
 import com.eddyizm.tempus.interfaces.ClickCallback;
 import com.eddyizm.tempus.model.DownloadStack;
 import com.eddyizm.tempus.navigation.NavigationController;
@@ -40,6 +43,7 @@ import android.app.Activity;
 import android.net.Uri;
 import android.widget.Toast;
 
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
@@ -60,6 +64,9 @@ public class DownloadFragment extends Fragment implements ClickCallback {
     private ListenableFuture<MediaBrowser> mediaBrowserListenableFuture;
 
     private MaterialToolbar materialToolbar;
+
+    /** The files on the phone, the source of the downloads list and of its search. */
+    private List<Child> downloadedSongs = Collections.emptyList();
 
     @Nullable
     @Override
@@ -119,24 +126,38 @@ public class DownloadFragment extends Fragment implements ClickCallback {
         bind.downloadedRecyclerView.setAdapter(downloadHorizontalAdapter);
 
         downloadViewModel.getDownloadedTracks(getViewLifecycleOwner()).observe(getViewLifecycleOwner(), songs -> {
-            if (songs != null) {
+            if (songs != null && bind != null) {
+                downloadedSongs = songs;
                 if (songs.isEmpty()) {
-                    if (bind != null) {
-                        bind.emptyDownloadLayout.setVisibility(View.VISIBLE);
-                        bind.downloadDownloadedSector.setVisibility(View.GONE);
-                        bind.downloadedGroupByImageView.setVisibility(View.GONE);
-                    }
+                    bind.emptyDownloadLayout.setVisibility(View.VISIBLE);
+                    bind.downloadDownloadedSector.setVisibility(View.GONE);
+                    bind.downloadedGroupByImageView.setVisibility(View.GONE);
+                    bind.downloadSearchView.setVisibility(View.GONE);
                 } else {
-                    if (bind != null) {
-                        bind.emptyDownloadLayout.setVisibility(View.GONE);
-                        bind.downloadDownloadedSector.setVisibility(View.VISIBLE);
-                        bind.downloadedGroupByImageView.setVisibility(View.VISIBLE);
-
-                        finishDownloadView(songs);
-                    }
+                    bind.emptyDownloadLayout.setVisibility(View.GONE);
+                    bind.downloadDownloadedSector.setVisibility(View.VISIBLE);
+                    bind.downloadedGroupByImageView.setVisibility(View.VISIBLE);
+                    bind.downloadSearchView.setVisibility(View.VISIBLE);
+                    renderDownloads();
                 }
+                bind.loadingProgressBar.setVisibility(View.GONE);
+            }
+        });
 
-                if (bind != null) bind.loadingProgressBar.setVisibility(View.GONE);
+        downloadViewModel.getViewStack().observe(getViewLifecycleOwner(), stack -> renderDownloads());
+
+        bind.downloadSearchView.addTextChangedListener(new TextWatcher() {
+            @Override
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) {
+            }
+
+            @Override
+            public void onTextChanged(CharSequence s, int start, int before, int count) {
+            }
+
+            @Override
+            public void afterTextChanged(Editable s) {
+                renderDownloads();
             }
         });
 
@@ -161,40 +182,52 @@ public class DownloadFragment extends Fragment implements ClickCallback {
         bind.downloadedGroupByImageView.setOnClickListener(view -> showPopupMenu(view, R.menu.download_popup_menu));
         bind.downloadedGoBackImageView.setOnClickListener(view -> downloadViewModel.popViewStack());
         bind.downloadedRefreshImageView.setOnClickListener(view -> downloadViewModel.refreshExternalDownloads());
+        requireActivity().getOnBackPressedDispatcher().addCallback(getViewLifecycleOwner(), new OnBackPressedCallback(true) {
+            @Override
+            public void handleOnBackPressed() {
+                ArrayList<DownloadStack> stack = downloadViewModel.getViewStack().getValue();
+                if (stack != null && stack.size() > 1) {
+                    downloadViewModel.popViewStack();
+                } else {
+                    activity.navController.navigateUp();
+                }
+            }
+        });
     }
 
-    private void finishDownloadView(List<Child> songs) {
-        downloadViewModel.getViewStack().observe(getViewLifecycleOwner(), stack -> {
-            bind.downloadedRecyclerView.setLayoutManager(new LinearLayoutManager(requireContext()));
-
-            DownloadStack lastLevel = stack.get(stack.size() - 1);
-
-            switch (lastLevel.getId()) {
-                case Constants.DOWNLOAD_TYPE_TRACK:
-                    downloadHorizontalAdapter.setItems(Constants.DOWNLOAD_TYPE_TRACK, lastLevel.getId(), lastLevel.getView(), songs);
-                    break;
-                case Constants.DOWNLOAD_TYPE_ALBUM:
-                    downloadHorizontalAdapter.setItems(Constants.DOWNLOAD_TYPE_TRACK, lastLevel.getId(), lastLevel.getView(), songs);
-                    break;
-                case Constants.DOWNLOAD_TYPE_ARTIST:
-                    downloadHorizontalAdapter.setItems(Constants.DOWNLOAD_TYPE_ALBUM, lastLevel.getId(), lastLevel.getView(), songs);
-                    break;
-                case Constants.DOWNLOAD_TYPE_GENRE:
-                    downloadHorizontalAdapter.setItems(Constants.DOWNLOAD_TYPE_TRACK, lastLevel.getId(), lastLevel.getView(), songs);
-                    break;
-                case Constants.DOWNLOAD_TYPE_YEAR:
-                    downloadHorizontalAdapter.setItems(Constants.DOWNLOAD_TYPE_TRACK, lastLevel.getId(), lastLevel.getView(), songs);
-                    break;
-                case Constants.DOWNLOAD_TYPE_PLAYLIST:
-                    downloadHorizontalAdapter.setItems(Constants.DOWNLOAD_TYPE_TRACK, lastLevel.getId(), lastLevel.getView(), songs);
-                    break;
-            }
-
-            bind.downloadedGoBackImageView.setVisibility(stack.size() > 1 ? View.VISIBLE : View.GONE);
-
-            setupBackPressing(stack.size());
+    /** The list of the current level, or the flat list of the answer to the search in the downloads page. */
+    private void renderDownloads() {
+        if (bind == null) return;
+        String query = bind.downloadSearchView.getText() == null ? "" : bind.downloadSearchView.getText().toString().trim();
+        if (!query.isEmpty()) {
+            List<Child> found = LocalSearch.filter(downloadedSongs, query);
+            downloadHorizontalAdapter.setItems(Constants.DOWNLOAD_TYPE_TRACK, Constants.DOWNLOAD_TYPE_TRACK, null, found);
+            bind.downloadedGoBackImageView.setVisibility(View.GONE);
             setupShuffleButton();
-        });
+            return;
+        }
+        ArrayList<DownloadStack> stack = downloadViewModel.getViewStack().getValue();
+        if (stack == null || stack.isEmpty()) return;
+        bind.downloadedRecyclerView.setLayoutManager(new LinearLayoutManager(requireContext()));
+
+        DownloadStack lastLevel = stack.get(stack.size() - 1);
+        switch (lastLevel.getId()) {
+            case Constants.DOWNLOAD_TYPE_ARTIST:
+                downloadHorizontalAdapter.setItems(Constants.DOWNLOAD_TYPE_ALBUM, lastLevel.getId(), lastLevel.getView(), downloadedSongs);
+                break;
+            case Constants.DOWNLOAD_TYPE_TRACK:
+            case Constants.DOWNLOAD_TYPE_ALBUM:
+            case Constants.DOWNLOAD_TYPE_GENRE:
+            case Constants.DOWNLOAD_TYPE_YEAR:
+            case Constants.DOWNLOAD_TYPE_PLAYLIST:
+            default:
+                downloadHorizontalAdapter.setItems(Constants.DOWNLOAD_TYPE_TRACK, lastLevel.getId(), lastLevel.getView(), downloadedSongs);
+                break;
+        }
+
+        bind.downloadedGoBackImageView.setVisibility(stack.size() > 1 ? View.VISIBLE : View.GONE);
+
+        setupShuffleButton();
     }
 
     private void setupShuffleButton() {
@@ -205,21 +238,6 @@ public class DownloadFragment extends Fragment implements ClickCallback {
                 Collections.shuffle(songs);
                 MediaManager.startQueue(mediaBrowserListenableFuture, songs, 0);
                 activity.setBottomSheetInPeek(true);
-            }
-        });
-    }
-
-    private void setupBackPressing(int stackSize) {
-        requireActivity().getOnBackPressedDispatcher().addCallback(getViewLifecycleOwner(), new OnBackPressedCallback(true) {
-            @Override
-            public void handleOnBackPressed() {
-                if (stackSize > 1) {
-                    downloadViewModel.popViewStack();
-                } else {
-                    activity.navController.navigateUp();
-                }
-
-                remove();
             }
         });
     }

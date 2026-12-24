@@ -10,7 +10,7 @@ import { STANDALONE } from './lib/embedded';
 import { hubEvents } from './lib/events';
 import { restoreListening, stopListening } from './lib/listen';
 import { restoreWave } from './lib/wave';
-import { resetStars } from './lib/stars';
+import { resetStars, restoreStars } from './lib/stars';
 import { startNotificationWatcher, stopNotificationWatcher } from './lib/notify';
 import { SessionContext } from './lib/session';
 import { matchPath, navigate, useRoute, type Route } from './lib/router';
@@ -160,6 +160,7 @@ export function App() {
     setListeningAccount(account);
     restoreListening(account);
     restoreWave(account);
+    restoreStars(account);
   }, [account]);
 
   useEffect(() => {

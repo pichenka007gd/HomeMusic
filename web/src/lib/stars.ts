@@ -33,6 +33,48 @@ let acknowledged = 0;
 let epoch = 0;
 const subscribers = new Set<() => void>();
 const REFRESH_MS = 30_000;
+// The last known state is kept per account in localStorage, so a reload or an offline start shows the likes at
+// once; the server's /api/starred then replaces it when it answers.
+const STORAGE_PREFIX = 'hm-stars:';
+let storedFor: number | null = null;
+const storageKey = (account: number | null) => (account === null ? null : `${STORAGE_PREFIX}${account}`);
+function persist() {
+  const key = storageKey(storedFor);
+  if (!key) return;
+  try {
+    localStorage.setItem(key, JSON.stringify({
+      own: [...own], snapshot: [...snapshot], links: [...linkedAliases], at: Date.now(),
+    }));
+  } catch { /* storage full or blocked: the server still has the state */ }
+}
+/** Switches the local cache to the account and loads what was saved for it. */
+export function restoreStars(account: number | null) {
+  if (account === storedFor && account !== null) return;
+  storedFor = account;
+  epoch++;
+  snapshot = new Map();
+  own = new Map();
+  linkedAliases.clear();
+  local.clear();
+  pendingRefs.clear();
+  refSongs.clear();
+  retries.clear();
+  busy.clear();
+  loadedAt = 0;
+  const key = storageKey(account);
+  if (key) {
+    try {
+      const saved = JSON.parse(localStorage.getItem(key) ?? 'null') as
+        { own?: [string, boolean][]; snapshot?: [string, boolean][]; links?: [string, string[]][] } | null;
+      if (saved) {
+        if (Array.isArray(saved.own)) own = new Map(saved.own);
+        if (Array.isArray(saved.snapshot)) snapshot = new Map(saved.snapshot);
+        if (Array.isArray(saved.links)) linkedAliases = new Map(saved.links);
+      }
+    } catch { /* a broken cache is just a cache */ }
+  }
+  emit();
+}
 
 const typeOf = (t: LikeTarget) => t.targetType ?? 'track';
 const typedKey = (type: FavoriteType, alias: string) => `${type}:${alias}`;
@@ -84,6 +126,7 @@ export function refreshStars(force = false): Promise<void> {
     own = decisions;
     linkedAliases = links;
     loadedAt = Date.now();
+    persist();
     emit();
   }, () => { /* offline or logged out: keep the last known state */ }).finally(() => {
     loading = null;

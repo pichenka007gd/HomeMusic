@@ -24,8 +24,13 @@ import com.eddyizm.tempus.R;
 import com.eddyizm.tempus.databinding.FragmentSearchBinding;
 import com.eddyizm.tempus.helper.recyclerview.CustomLinearSnapHelper;
 import com.eddyizm.tempus.interfaces.ClickCallback;
+import com.eddyizm.tempus.homemusic.HomeMusic;
+import com.eddyizm.tempus.homemusic.LocalSearch;
 import com.eddyizm.tempus.service.MediaManager;
 import com.eddyizm.tempus.service.MediaService;
+import com.eddyizm.tempus.subsonic.models.AlbumID3;
+import com.eddyizm.tempus.subsonic.models.ArtistID3;
+import com.eddyizm.tempus.subsonic.models.Child;
 import com.eddyizm.tempus.subsonic.models.Playlist;
 import com.eddyizm.tempus.ui.activity.MainActivity;
 import com.eddyizm.tempus.ui.adapter.AlbumAdapter;
@@ -38,7 +43,9 @@ import com.eddyizm.tempus.viewmodel.SearchViewModel;
 import com.eddyizm.tempus.subsonic.models.PlaylistWithSongs;
 import com.google.common.util.concurrent.ListenableFuture;
 
+import java.util.ArrayList;
 import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
 
 @UnstableApi
@@ -244,46 +251,106 @@ public class SearchFragment extends Fragment implements ClickCallback {
             playlistHorizontalAdapter.setItems(Collections.emptyList());
         }
     }
+    private int searchSequence = 0;
+    private List<Child> localSongs = Collections.emptyList();
+    private List<AlbumID3> localAlbums = Collections.emptyList();
+    private List<ArtistID3> localArtists = Collections.emptyList();
+
     private void performSearch(String query) {
+        final int sequence = ++searchSequence;
+        localSongs = Collections.emptyList();
+        localAlbums = Collections.emptyList();
+        localArtists = Collections.emptyList();
+
+        // The files on the phone answer at once — the search works offline; the server's results only add to them.
+        HomeMusic.io.execute(() -> {
+            LocalSearch.Result local = LocalSearch.search(query);
+            HomeMusic.main.post(() -> {
+                if (bind == null || sequence != searchSequence || !isAdded()) return;
+                localSongs = local.songs;
+                localAlbums = local.albums;
+                localArtists = local.artists;
+                renderSearch(localSongs, localAlbums, localArtists, true);
+                showPlayAll(localSongs);
+            });
+        });
+
         searchViewModel.search3(this, query).observe(getViewLifecycleOwner(), result -> {
-            int sectionsThatMatchedTheQuery = 0;
-            if (bind != null) {
-                if (result.getArtists() != null) {
-                    bind.searchArtistSector.setVisibility(!result.getArtists().isEmpty() ? View.VISIBLE : View.GONE);
-                    artistAdapter.setItems(result.getArtists());
-                    sectionsThatMatchedTheQuery+=1;
-                } else {
-                    artistAdapter.setItems(Collections.emptyList());
-                    bind.searchArtistSector.setVisibility(View.GONE);
-                }
-
-                if (result.getAlbums() != null) {
-                    bind.searchAlbumSector.setVisibility(!result.getAlbums().isEmpty() ? View.VISIBLE : View.GONE);
-                    albumAdapter.setItems(result.getAlbums());
-                    sectionsThatMatchedTheQuery+=1;
-                } else {
-                    albumAdapter.setItems(Collections.emptyList());
-                    bind.searchAlbumSector.setVisibility(View.GONE);
-                }
-
-                if (result.getSongs() != null) {
-                    bind.searchSongSector.setVisibility(!result.getSongs().isEmpty() ? View.VISIBLE : View.GONE);
-                    songHorizontalAdapter.setItems(result.getSongs());
-                    sectionsThatMatchedTheQuery+=1;
-                } else {
-                    songHorizontalAdapter.setItems(Collections.emptyList());
-                    bind.searchSongSector.setVisibility(View.GONE);
-                }
-
-                if (sectionsThatMatchedTheQuery == 0) {
-                    bind.emptyResponseContainer.setVisibility(View.VISIBLE);
-                } else {
-                    bind.emptyResponseContainer.setVisibility(View.GONE);
-                }
-            }
+            if (sequence != searchSequence || bind == null) return;
+            List<Child> songs = mergeById(localSongs, result.getSongs());
+            List<AlbumID3> albums = mergeAlbums(localAlbums, result.getAlbums());
+            List<ArtistID3> artists = mergeArtists(localArtists, result.getArtists());
+            renderSearch(songs, albums, artists, false);
+            showPlayAll(songs);
         });
 
         bind.searchResultLayout.setVisibility(View.VISIBLE);
+    }
+
+    /** Shows the sections that have something; [waiting] keeps the "nothing found" panel away while the server answers. */
+    private void renderSearch(List<Child> songs, List<AlbumID3> albums, List<ArtistID3> artists, boolean waiting) {
+        if (bind == null) return;
+        int sections = 0;
+        if (artists != null && !artists.isEmpty()) {
+            bind.searchArtistSector.setVisibility(View.VISIBLE);
+            artistAdapter.setItems(artists);
+            sections++;
+        } else {
+            artistAdapter.setItems(Collections.emptyList());
+            bind.searchArtistSector.setVisibility(View.GONE);
+        }
+        if (albums != null && !albums.isEmpty()) {
+            bind.searchAlbumSector.setVisibility(View.VISIBLE);
+            albumAdapter.setItems(albums);
+            sections++;
+        } else {
+            albumAdapter.setItems(Collections.emptyList());
+            bind.searchAlbumSector.setVisibility(View.GONE);
+        }
+        if (songs != null && !songs.isEmpty()) {
+            bind.searchSongSector.setVisibility(View.VISIBLE);
+            songHorizontalAdapter.setItems(songs);
+            sections++;
+        } else {
+            songHorizontalAdapter.setItems(Collections.emptyList());
+            bind.searchSongSector.setVisibility(View.GONE);
+        }
+        bind.emptyResponseContainer.setVisibility(sections == 0 && !waiting ? View.VISIBLE : View.GONE);
+    }
+
+    private void showPlayAll(List<Child> songs) {
+        if (getView() == null || bind == null || songs == null || songs.isEmpty()) return;
+        PlaylistWithSongs pws = new PlaylistWithSongs("allsongs", songs);
+        pws.setSongCount(songs.size());
+        long duration = 0;
+        for (Child song : songs) {
+            if (song != null && song.getDuration() != null) duration += song.getDuration();
+        }
+        pws.setDuration(duration);
+        List<Playlist> lpws = new ArrayList<>();
+        lpws.add(pws);
+        updateUI(lpws);
+    }
+
+    private static List<Child> mergeById(List<Child> local, List<Child> server) {
+        LinkedHashMap<String, Child> merged = new LinkedHashMap<>();
+        for (Child song : local) if (song != null && song.getId() != null) merged.put(song.getId(), song);
+        if (server != null) for (Child song : server) if (song != null && song.getId() != null) merged.putIfAbsent(song.getId(), song);
+        return new ArrayList<>(merged.values());
+    }
+
+    private static List<AlbumID3> mergeAlbums(List<AlbumID3> local, List<AlbumID3> server) {
+        LinkedHashMap<String, AlbumID3> merged = new LinkedHashMap<>();
+        for (AlbumID3 album : local) if (album != null && album.getId() != null) merged.put(album.getId(), album);
+        if (server != null) for (AlbumID3 album : server) if (album != null && album.getId() != null) merged.putIfAbsent(album.getId(), album);
+        return new ArrayList<>(merged.values());
+    }
+
+    private static List<ArtistID3> mergeArtists(List<ArtistID3> local, List<ArtistID3> server) {
+        LinkedHashMap<String, ArtistID3> merged = new LinkedHashMap<>();
+        for (ArtistID3 artist : local) if (artist != null && artist.getId() != null) merged.put(artist.getId(), artist);
+        if (server != null) for (ArtistID3 artist : server) if (artist != null && artist.getId() != null) merged.putIfAbsent(artist.getId(), artist);
+        return new ArrayList<>(merged.values());
     }
 
     private boolean isQueryValid(String query) {

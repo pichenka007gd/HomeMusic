@@ -122,6 +122,7 @@
     <string name="download_storage_internal_dialog_negative_button">Внутреннее</string>
     <string name="download_storage_directory_dialog_neutral_button">Папка</string>
     <string name="download_title_section">Загрузки</string>
+    <string name="download_search_hint">Поиск в загруженном</string>
     <string name="download_refresh_no_directory">Укажите папку для обновления списка.</string>
     <string name="download_refresh_no_changes">Отсутствующих файлов нет.</string>
     <plurals name="download_refresh_removed">

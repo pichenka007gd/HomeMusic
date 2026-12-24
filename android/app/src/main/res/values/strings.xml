@@ -123,6 +123,7 @@
     <string name="download_storage_internal_dialog_negative_button">Internal</string>
     <string name="download_storage_directory_dialog_neutral_button">Directory</string>
     <string name="download_title_section">Downloads</string>
+    <string name="download_search_hint">Search downloaded</string>
     <string name="download_refresh_no_directory">Set a download folder to refresh your downloads.</string>
     <string name="download_refresh_no_changes">No missing downloads found.</string>
     <plurals name="download_refresh_removed">
