@@ -79,7 +79,9 @@ public class MappingUtil {
             Child effective = downloaded != null ? downloaded : media;
 
             Uri uri = getUri(media);
-            String coverArtId = effective.getCoverArtId();
+            // The server's (fresh) cover is the truth; a downloaded row saved without a cover id must not hide it.
+            String coverArtId = media.getCoverArtId();
+            if (coverArtId == null || coverArtId.isEmpty()) coverArtId = effective.getCoverArtId();
             Uri artworkUri = null;
 
             if (coverArtId != null) {
