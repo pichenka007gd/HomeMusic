@@ -68,19 +68,6 @@ class WaveTimeBar @JvmOverloads constructor(
     private var dotGrow = 0f
     private var dotAnimator: ValueAnimator? = null
 
-    /** Redraws the caret between the player's own position reports: 30 FPS, so it moves instead of jumping. */
-    private var ticking = false
-    private val caretTicker = object : Runnable {
-        override fun run() {
-            if (!playing || scrubbing || durationMs <= 0 || !isAttachedToWindow) {
-                ticking = false
-                return
-            }
-            invalidate()
-            postDelayed(this, 33)
-        }
-    }
-
     private var fallback = FloatArray(0)     // a stable curve by the track's name, until the first samples
     private var full: FloatArray? = null     // the whole track, decoded on the phone
     private var trackId: String? = null
@@ -132,14 +119,12 @@ class WaveTimeBar @JvmOverloads constructor(
     override fun setPosition(position: Long) {
         WaveTap.positionMs = position
         val now = SystemClock.elapsedRealtime()
+        // Paused, the player polls once a second with the same position: 400 ms of the same value means stopped,
+        // otherwise the caret would keep running ahead of a paused track.
         if (position != positionMs) playing = true
-        else if (now - positionAt > 1200) playing = false
+        else if (now - positionAt > 400) playing = false
         positionMs = position.coerceAtLeast(0)
         positionAt = now
-        if (playing && !ticking) {
-            ticking = true
-            post(caretTicker)
-        }
         invalidate()
     }
 
@@ -292,8 +277,6 @@ class WaveTimeBar @JvmOverloads constructor(
 
     override fun onDetachedFromWindow() {
         removeCallbacks(ticker)
-        removeCallbacks(caretTicker)
-        ticking = false
         dotAnimator?.cancel()
         super.onDetachedFromWindow()
     }

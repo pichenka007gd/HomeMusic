@@ -75,13 +75,15 @@ object HubPlays {
     @Volatile private var lastFavoritesAt = Long.MIN_VALUE
     @Volatile private var lastFavoritesSession = Long.MIN_VALUE
 
+    /** [force]: a Hub event said the likes changed, so the 30 s throttle must not skip this refresh. */
     @JvmStatic
-    fun refreshFavorites() {
+    @JvmOverloads
+    fun refreshFavorites(force: Boolean = false) {
         if (!HubConfig.isEnabled()) return
         val session = FavoriteRegistry.generation()
         worker.execute {
             val now = SystemClock.elapsedRealtime()
-            if (lastFavoritesSession == session && lastFavoritesAt != Long.MIN_VALUE && now - lastFavoritesAt < 30_000L) return@execute
+            if (!force && lastFavoritesSession == session && lastFavoritesAt != Long.MIN_VALUE && now - lastFavoritesAt < 30_000L) return@execute
             runCatching {
                 val snapshot = HubClient.favorites()
                 FavoriteRegistry.snapshot(snapshot.states(), session)

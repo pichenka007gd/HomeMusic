@@ -1,8 +1,8 @@
 """The light variant of a track's audio for a metered network (`GET /api/listen/stream?q=mobile`).
 
-A file above `HEAVY_KBPS` (mp3 320, flac, heavy aac) is re-encoded by ffmpeg to Ogg Opus at `LIGHT_KBPS` (VBR): about
-half the bytes at a sound that is hard to tell apart. A file at or below the threshold is served as it is: encoding
-lossy audio again only costs quality, and the file is light already.
+A file above the configured `light_kbps` (mp3 320, flac, heavy aac) is re-encoded by ffmpeg to Ogg Opus at that
+bitrate (VBR). A file at or below it is served as it is: encoding lossy audio again only costs quality, and the file
+is light already.
 
 Copies live on disk under staging (`LIGHT_DIR`), a file per source (named by a hash of what identifies the source
 bytes), served like any file: with Content-Length and Range, so the phone can seek and cache. They are made ahead of
@@ -33,8 +33,6 @@ from app.net import Priority, PrioritySemaphore, in_background, priority_context
 log = logging.getLogger(__name__)
 
 LIGHT_DIR = "listen-light"  # under staging
-LIGHT_KBPS = 160  # default when `light_kbps` is not set; the copy's bitrate and the re-encode threshold
-HEAVY_KBPS = 192  # kept for older callers; the threshold is `light_kbps` itself
 MAX_BYTES = 2500 * 2**20
 ENCODERS = 3  # ffmpeg processes at once; background work takes all but one, which a user's request may take
 WAIT_S = 1.5  # a stream waits this long for a copy that is not ready, then serves the original
@@ -63,8 +61,9 @@ def root() -> Path:
 
 def key_of(ident: str) -> str:
     """The copy's name: `ident` says which bytes the source is (a library file: path, size, mtime; a server copy:
-    its ref and file)."""
-    return hashlib.sha1(ident.encode()).hexdigest()[:24]
+    its ref and file), and the target bitrate says how they are encoded: a copy made for another setting is not
+    this copy."""
+    return hashlib.sha1(f"{ident}|{target_kbps()}".encode()).hexdigest()[:24]
 
 
 def copy_path(key: str) -> Path:

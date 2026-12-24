@@ -342,7 +342,9 @@ open class BaseMediaService : MediaLibraryService(), MediaManager.QueueTarget {
                 // or with a body that is not audio (the Hub's JSON error) can never be prepared: the app used to
                 // re-prepare it every 5 s for ever, which looked like a frozen track and "unknown format".
                 val hubStream = player.currentMediaItem?.localConfiguration?.uri?.scheme == "homemusic-hub"
+                // The Hub's "no source" answer (503) reaches the player as a plain IOException (IO_UNSPECIFIED).
                 val unusable = error.errorCode == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS ||
+                    error.errorCode == PlaybackException.ERROR_CODE_IO_UNSPECIFIED ||
                     error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED
                 if (hubStream && unusable) {
                     if (player.hasNextMediaItem()) {
@@ -355,6 +357,7 @@ open class BaseMediaService : MediaLibraryService(), MediaManager.QueueTarget {
                 val recoverable = when (error.errorCode) {
                     PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
                     PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT -> true
+                    PlaybackException.ERROR_CODE_IO_UNSPECIFIED -> !hubStream
                     else -> false
                 }
                 if (!recoverable) return

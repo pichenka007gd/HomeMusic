@@ -128,6 +128,14 @@ class Ids:
             if nd_song_id not in self._refs:
                 self._refs[nd_song_id] = await _ref_of_song(self.s, nd_song_id)
             ref = self._refs[nd_song_id]
+        elif ref and nd_song_id:
+            # Both sides from a client: a wrong pair (a catalog track that merely looks like a library song) would
+            # join two different tracks in one favorite subject, so the library's own answer wins.
+            if ref not in self._songs:
+                self._songs[ref] = await _song_of_ref(self.s, ref)
+            library_song = self._songs[ref]
+            if library_song and library_song != nd_song_id:
+                nd_song_id = library_song
         return ref, nd_song_id
 
 

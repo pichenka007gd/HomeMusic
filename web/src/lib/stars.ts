@@ -187,6 +187,13 @@ export async function toggleLike(t: LikeTarget): Promise<void> {
       local.set(key, { liked, aliases: keys, eventId: result.event_ids[0], acknowledgedAt: ++acknowledged });
       // Same journal id and target: the wave/batch delivery is a duplicate, not another like.
       if (typeOf(t) === 'track') playEvent(liked ? 'like' : 'unlike', target, { event_id: result.event_ids[0], ts: operation.ts, context });
+      if (typeOf(t) === 'track' && liked && !target.nd_song_id && !target.nd_album_id && !target.nd_artist_id && t.ref) {
+        // Not in the library yet: the ♥ also queues the download — the Hub stars the song on import (same journal id,
+        // one decision), the same way the Android app does.
+        await api.download({ track_refs: [t.ref], star: true, favorite_event_id: operation.eventId,
+          favorite_ts: operation.ts, favorite_client: 'pwa', favorite_context: context }, signal).catch(() => undefined);
+        pendingRefs.add(t.ref);
+      }
     } else {
       if (target.nd_song_id) await api.star({ song_ids: [target.nd_song_id], unstar: !liked }, signal);
       else if (!liked && t.ref) await api.star({ refs: [t.ref], unstar: true }, signal);

@@ -185,6 +185,14 @@ public class DownloadFragment extends Fragment implements ClickCallback {
         requireActivity().getOnBackPressedDispatcher().addCallback(getViewLifecycleOwner(), new OnBackPressedCallback(true) {
             @Override
             public void handleOnBackPressed() {
+                // the search is a layer above the current level: back clears it first
+                if (bind != null && bind.downloadSearchView.getText() != null && bind.downloadSearchView.getText().length() > 0) {
+                    bind.downloadSearchView.setText("");
+                    android.view.inputmethod.InputMethodManager imm = (android.view.inputmethod.InputMethodManager)
+                            requireContext().getSystemService(android.content.Context.INPUT_METHOD_SERVICE);
+                    if (imm != null) imm.hideSoftInputFromWindow(bind.downloadSearchView.getWindowToken(), 0);
+                    return;
+                }
                 ArrayList<DownloadStack> stack = downloadViewModel.getViewStack().getValue();
                 if (stack != null && stack.size() > 1) {
                     downloadViewModel.popViewStack();

@@ -84,7 +84,11 @@ object HubEvents {
                                 }
                                 "assistant", "library" -> {
                                     HubLog.d(TAG, "Event: $event")
-                                    if (event == "library") HomeLibrary.libraryChanged()
+                                    if (event == "library") {
+                                        HomeLibrary.libraryChanged()
+                                        // a like made on another device (the site, the player) reaches the hearts here
+                                        HubPlays.refreshFavorites(force = true)
+                                    }
                                     scheduleCheck()
                                 }
                                 "app-logs" -> {
@@ -111,21 +115,29 @@ object HubEvents {
         }
     }
 
-    /** A Hub download event: "Загрузка на сервер: artist — title, 42%" until the file is ready. */
+    // The Hub's running downloads shown in the strip: item id -> (label, percent).
+    private val serverJobs = HashMap<String, Pair<String, Int>>()
+
+    /** A Hub download event: "Загрузка на сервер: artist — title" with its percent until the file is ready. */
     private fun serverDownload(json: String) {
         try {
             val o = org.json.JSONObject(json)
+            val id = o.optString("id").takeIf { it.isNotBlank() } ?: "hub"
             val title = o.optString("title")
             val artist = o.optString("artist")
             val name = if (artist.isBlank()) title else "$artist — $title"
-            when (o.optString("status")) {
-                "queued", "searching", "downloading", "importing", "replacing" -> {
-                    val progress = o.optDouble("progress", -1.0)
-                    val percent = if (progress < 0) -1 else (progress * 100).toInt()
-                    HomeStatus.onServerDownload("Загрузка на сервер: $name", percent)
+            val progress = o.optDouble("progress", -1.0)
+            val percent = if (progress.isNaN() || progress < 0) -1 else (progress * 100).toInt().coerceIn(0, 100)
+            val shown = synchronized(serverJobs) {
+                when (o.optString("status")) {
+                    "queued", "searching", "downloading", "tagging", "importing", "replacing" ->
+                        serverJobs[id] = "Загрузка на сервер: $name" to percent
+                    "done", "failed", "cancelled", "needs_review" -> serverJobs.remove(id)
                 }
-                "done", "failed", "cancelled", "needs_review" -> HomeStatus.serverDownloadDone()
+                serverJobs.values.lastOrNull()
             }
+            if (shown == null) HomeStatus.serverDownloadDone()
+            else HomeStatus.onServerDownload(shown.first, shown.second)
         } catch (e: Exception) {
             HubLog.w(TAG, "bad download event", e)
         }

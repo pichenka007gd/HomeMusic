@@ -407,6 +407,11 @@ export interface DownloadIn {
   force?: boolean;
   /** ♥ before download: the Hub stars the songs in Navidrome once they are imported */
   star?: boolean;
+  /** The like journal entry the download carries (one decision with POST /api/star) */
+  favorite_event_id?: string | null;
+  favorite_ts?: string | null;
+  favorite_client?: string;
+  favorite_context?: string | null;
 }
 
 /** GET /api/listen: what plays for a catalog track before it is downloaded. */

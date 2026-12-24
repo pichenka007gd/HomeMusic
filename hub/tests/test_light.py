@@ -62,8 +62,9 @@ async def song(env, name: str, nd_id: str, body: bytes = AUDIO) -> Path:
 
 
 def test_variant_is_chosen_by_the_bitrate():
-    assert light.is_heavy(320) and light.is_heavy(900) and light.is_heavy(193)
-    assert not light.is_heavy(192) and not light.is_heavy(141) and not light.is_heavy(128)
+    target = light.target_kbps()
+    assert light.is_heavy(target + 1) and light.is_heavy(900)
+    assert not light.is_heavy(target) and not light.is_heavy(141) and not light.is_heavy(128)
     assert not light.is_heavy(None)  # unreadable: nothing to re-encode
 
 

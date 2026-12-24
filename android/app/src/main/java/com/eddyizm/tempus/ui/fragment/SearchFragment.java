@@ -104,6 +104,7 @@ public class SearchFragment extends Fragment implements ClickCallback {
 
     @Override
     public void onDestroyView() {
+        HomeMusic.main.removeCallbacks(serverTimeout);
         super.onDestroyView();
         bind = null;
     }
@@ -255,12 +256,31 @@ public class SearchFragment extends Fragment implements ClickCallback {
     private List<Child> localSongs = Collections.emptyList();
     private List<AlbumID3> localAlbums = Collections.emptyList();
     private List<ArtistID3> localArtists = Collections.emptyList();
+    private List<Child> serverSongs = Collections.emptyList();
+    private List<AlbumID3> serverAlbums = Collections.emptyList();
+    private List<ArtistID3> serverArtists = Collections.emptyList();
+    private boolean serverAnswered = false;
+    private final Runnable serverTimeout = new Runnable() {
+        @Override
+        public void run() {
+            // The server did not answer in time: the local results stand and the "nothing found" panel may show.
+            if (bind != null && !serverAnswered) {
+                serverAnswered = true;
+                renderCombined();
+            }
+        }
+    };
 
     private void performSearch(String query) {
         final int sequence = ++searchSequence;
         localSongs = Collections.emptyList();
         localAlbums = Collections.emptyList();
         localArtists = Collections.emptyList();
+        serverSongs = Collections.emptyList();
+        serverAlbums = Collections.emptyList();
+        serverArtists = Collections.emptyList();
+        serverAnswered = false;
+        HomeMusic.main.removeCallbacks(serverTimeout);
 
         // The files on the phone answer at once — the search works offline; the server's results only add to them.
         HomeMusic.io.execute(() -> {
@@ -270,21 +290,32 @@ public class SearchFragment extends Fragment implements ClickCallback {
                 localSongs = local.songs;
                 localAlbums = local.albums;
                 localArtists = local.artists;
-                renderSearch(localSongs, localAlbums, localArtists, true);
-                showPlayAll(localSongs);
+                renderCombined();
             });
         });
 
         searchViewModel.search3(this, query).observe(getViewLifecycleOwner(), result -> {
             if (sequence != searchSequence || bind == null) return;
-            List<Child> songs = mergeById(localSongs, result.getSongs());
-            List<AlbumID3> albums = mergeAlbums(localAlbums, result.getAlbums());
-            List<ArtistID3> artists = mergeArtists(localArtists, result.getArtists());
-            renderSearch(songs, albums, artists, false);
-            showPlayAll(songs);
+            serverAnswered = true;
+            HomeMusic.main.removeCallbacks(serverTimeout);
+            serverSongs = result != null && result.getSongs() != null ? result.getSongs() : Collections.emptyList();
+            serverAlbums = result != null && result.getAlbums() != null ? result.getAlbums() : Collections.emptyList();
+            serverArtists = result != null && result.getArtists() != null ? result.getArtists() : Collections.emptyList();
+            renderCombined();
         });
 
+        HomeMusic.main.postDelayed(serverTimeout, 8000);
         bind.searchResultLayout.setVisibility(View.VISIBLE);
+    }
+
+    /** Local (the files on the phone) and server results together, in that order, without duplicates. */
+    private void renderCombined() {
+        if (bind == null) return;
+        List<Child> songs = mergeById(localSongs, serverSongs);
+        List<AlbumID3> albums = mergeAlbums(localAlbums, serverAlbums);
+        List<ArtistID3> artists = mergeArtists(localArtists, serverArtists);
+        renderSearch(songs, albums, artists, !serverAnswered);
+        showPlayAll(songs);
     }
 
     /** Shows the sections that have something; [waiting] keeps the "nothing found" panel away while the server answers. */
@@ -321,6 +352,7 @@ public class SearchFragment extends Fragment implements ClickCallback {
     private void showPlayAll(List<Child> songs) {
         if (getView() == null || bind == null || songs == null || songs.isEmpty()) return;
         PlaylistWithSongs pws = new PlaylistWithSongs("allsongs", songs);
+        pws.setName(getString(R.string.search_all_songs, String.valueOf(songs.size())));
         pws.setSongCount(songs.size());
         long duration = 0;
         for (Child song : songs) {
@@ -351,6 +383,11 @@ public class SearchFragment extends Fragment implements ClickCallback {
         for (ArtistID3 artist : local) if (artist != null && artist.getId() != null) merged.put(artist.getId(), artist);
         if (server != null) for (ArtistID3 artist : server) if (artist != null && artist.getId() != null) merged.putIfAbsent(artist.getId(), artist);
         return new ArrayList<>(merged.values());
+    }
+
+    /** True while [query] is the search the screen is showing (a slow answer of a previous query must not apply). */
+    public boolean isCurrentSearch(String query) {
+        return searchViewModel != null && query != null && query.equals(searchViewModel.getQuery());
     }
 
     private boolean isQueryValid(String query) {

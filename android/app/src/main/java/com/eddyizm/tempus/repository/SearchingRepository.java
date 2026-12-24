@@ -27,6 +27,7 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 import retrofit2.Call;
@@ -60,10 +61,12 @@ public class SearchingRepository {
     }
 
     @UnstableApi
+    private static final ExecutorService SEARCH_ALL = Executors.newSingleThreadExecutor();
+
     public MutableLiveData<SearchResult3> search3(SearchFragment sf, String query) {
         MutableLiveData<SearchResult3> result = new MutableLiveData<>();
 
-        Executors.newSingleThreadExecutor().execute(() -> {
+        SEARCH_ALL.execute(() -> {
             List<Child> allSongs = new ArrayList<>();
             int offset = 0;
             int limit = 1000;
@@ -107,8 +110,9 @@ public class SearchingRepository {
             }
             pws.setDuration(duration);
 
+            if (allSongs.isEmpty() || !sf.isCurrentSearch(query)) return;  // nothing to replace the local row with
             new Handler(Looper.getMainLooper()).post(() -> {
-                if (sf.getView() != null && sf.isAdded()) {
+                if (sf.getView() != null && sf.isAdded() && sf.isCurrentSearch(query)) {
                     pws.setName(sf.getView().getContext().getString(R.string.search_all_songs, String.valueOf(allSongs.size())));
                     sf.updateUI(lpws);
                 }
@@ -121,7 +125,9 @@ public class SearchingRepository {
                 .enqueue(new Callback<ApiResponse>() {
                     @Override
                     public void onResponse(@NonNull Call<ApiResponse> call, @NonNull Response<ApiResponse> response) {
-                        if (response.isSuccessful() && response.body() != null) {
+                        if (response.isSuccessful() && response.body() != null
+                                && response.body().getSubsonicResponse() != null
+                                && response.body().getSubsonicResponse().getSearchResult3() != null) {
                             result.setValue(response.body().getSubsonicResponse().getSearchResult3());
                         }
                     }

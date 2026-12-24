@@ -545,6 +545,18 @@ class SoulseekProvider:
             on_progress(1)
         return dest
 
+    async def artwork(self, c: Candidate, kind: str, dest_dir: Path) -> bytes | None:
+        """The peer's own folder picture for this file (cover.jpg / folder … or artist.jpg) — asked on demand."""
+        remote = self._remote(c)
+        sep = "\\" if "\\" in remote.filename else "/"
+        parts = remote_parts(remote.filename)
+        directory = sep.join(parts[:-1])
+        names = _ALBUM_ART if kind == "cover" else _ARTIST_ART
+        data = await self._directory_art(remote, directory, names, dest_dir)
+        if data is None and kind == "artist" and len(parts) >= 4:
+            data = await self._directory_art(remote, sep.join(parts[:-2]), names, dest_dir)
+        return data
+
     async def _directory_art(self, remote: RemoteFile, directory: str, names: tuple[str, ...],
                              dest_dir: Path) -> bytes | None:
         if not directory:

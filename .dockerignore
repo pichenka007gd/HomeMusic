@@ -6,7 +6,6 @@ android
 **/.pytest_cache
 **/.ruff_cache
 hub/data
-hub/app/static
 web/dist
 eval
 data

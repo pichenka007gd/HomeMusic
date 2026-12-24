@@ -125,7 +125,9 @@ object HomeStatus {
             val target = if (moving) top.done + top.speed * (now - top.at) / 1000 else top.done
             val done = maxOf(top.shown, target).coerceAtMost(limit)
             top.shown = done
-            val metrics = details(done, top.total, top.speed)
+            // the Hub's download only knows its percent: show it when there are no bytes to count
+            val metrics = if (top.total > 0) details(done, top.total, top.speed)
+                else if (top.percent >= 0) "${top.percent.coerceIn(0, 100)}%" else ""
             strip.homemusicStatusMetrics.text = metrics
             strip.homemusicStatusMetrics.visibility = if (metrics.isBlank()) View.GONE else View.VISIBLE
             val bar = strip.homemusicStatusProgress

@@ -23,6 +23,8 @@ import androidx.media3.session.SessionResult
 import com.eddyizm.tempus.App
 import com.eddyizm.tempus.R
 import com.eddyizm.tempus.homemusic.HubTracks
+import com.eddyizm.tempus.interfaces.StarCallback
+import com.eddyizm.tempus.repository.FavoriteRepository
 import com.eddyizm.tempus.subsonic.base.ApiResponse
 import com.eddyizm.tempus.subsonic.models.ResponseStatus
 import com.eddyizm.tempus.util.Constants
@@ -379,12 +381,9 @@ open class BaseSessionCallback(
         controller: MediaSession.ControllerInfo,
         rating: Rating
     ): ListenableFuture<SessionResult> {
-        return onSetRating(
-            session,
-            controller,
-            session.player.currentMediaItem!!.mediaId,
-            rating
-        )
+        val current = session.player.currentMediaItem
+            ?: return Futures.immediateFuture(SessionResult(SessionResult.RESULT_ERROR_UNKNOWN))
+        return onSetRating(session, controller, current.mediaId, rating)
     }
 
     override fun onSetRating(
@@ -393,65 +392,59 @@ open class BaseSessionCallback(
         mediaId: String,
         rating: Rating
     ): ListenableFuture<SessionResult> {
-        val isStarring = (rating as HeartRating).isHeart
+        val heart = rating as? HeartRating
+            ?: return Futures.immediateFuture(SessionResult(SessionResult.RESULT_ERROR_UNKNOWN))
+        val isStarring = heart.isHeart
         if (HubTracks.isHub(mediaId)) {
             HubTracks.rate(context, mediaId, isStarring)
             return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
         }
-        val record = (0 until session.player.mediaItemCount)
-            .map { session.player.getMediaItemAt(it) }
-            .firstOrNull { it.mediaId == mediaId }
-            ?.takeIf { it.mediaMetadata.extras?.getString("type") == Constants.MEDIA_TYPE_MUSIC }
-            ?.let { FavoriteRegistry.set(FavoriteRegistry.Kind.SONG, mediaId, isStarring) }
+        val isMusic = (0 until session.player.mediaItemCount).any { i ->
+            val item = session.player.getMediaItemAt(i)
+            item.mediaId == mediaId && item.mediaMetadata.extras?.getString("type") == Constants.MEDIA_TYPE_MUSIC
+        }
+        if (!isMusic) return Futures.immediateFuture(SessionResult(SessionResult.RESULT_ERROR_UNKNOWN))
 
-        val networkCall = if (isStarring)
-            App.getSubsonicClientInstance(false)
-                .mediaAnnotationClient
-                .star(mediaId, null, null)
-        else
-            App.getSubsonicClientInstance(false)
-                .mediaAnnotationClient
-                .unstar(mediaId, null, null)
-
+        // A song ♥ goes through the same path as the in-app heart: the Hub records the decision and mirrors it to
+        // Navidrome. A failed attempt stays in the retry queue instead of being lost.
         val future = SettableFuture.create<SessionResult>()
-
-        networkCall.enqueue(object : Callback<ApiResponse?> {
-            @OptIn(UnstableApi::class)
-            override fun onResponse(call: Call<ApiResponse?>, response: Response<ApiResponse?>) {
-                val refused = response.body()?.subsonicResponse?.status == ResponseStatus.FAILED
-
-                if (response.isSuccessful && !refused) {
-                    FavoriteRegistry.accept(record)
-
-                    for (i in 0 until session.player.mediaItemCount) {
-                        val mediaItem = session.player.getMediaItemAt(i)
-                        if (mediaItem.mediaId == mediaId) {
-                            val newMetadata = mediaItem.mediaMetadata.buildUpon()
-                                .setUserRating(HeartRating(isStarring)).build()
-                            session.player.replaceMediaItem(
-                                i,
-                                mediaItem.buildUpon().setMediaMetadata(newMetadata).build()
-                            )
-                        }
-                    }
-                    updateMediaNotificationCustomLayout(session)
-                    future.set(SessionResult(SessionResult.RESULT_SUCCESS))
-                } else {
-                    if (refused) FavoriteRegistry.strike(record) else FavoriteRegistry.withdraw(record)
-                    updateMediaNotificationCustomLayout(session)
-                    future.set(SessionResult(if (refused) SessionError(SessionError.ERROR_UNKNOWN, "The server refused the change") else SessionError(response.code(), response.message())))
-                }
+        val repository = FavoriteRepository()
+        val callback = object : StarCallback {
+            override fun onSuccess() {
+                applyHeart(session, mediaId, isStarring)
+                future.set(SessionResult(SessionResult.RESULT_SUCCESS))
             }
 
-            @OptIn(UnstableApi::class)
-            override fun onFailure(call: Call<ApiResponse?>, t: Throwable) {
-                FavoriteRegistry.withdraw(record)
+            override fun onError() {
+                repository.starLater(mediaId, null, null, isStarring)
+                applyHeart(session, mediaId, isStarring)
+                future.set(SessionResult(SessionResult.RESULT_SUCCESS))
+            }
+
+            override fun onRefused() {
                 updateMediaNotificationCustomLayout(session)
-                future.set(SessionResult(SessionError(SessionError.ERROR_UNKNOWN, "An error has occurred")))
+                future.set(SessionResult(SessionError(SessionError.ERROR_UNKNOWN, "The server refused the change")))
             }
-        })
+        }
+        if (isStarring) repository.star(mediaId, null, null, callback)
+        else repository.unstar(mediaId, null, null, callback)
 
         return future
+    }
+
+    private fun applyHeart(session: MediaSession, mediaId: String, isStarring: Boolean) {
+        for (i in 0 until session.player.mediaItemCount) {
+            val mediaItem = session.player.getMediaItemAt(i)
+            if (mediaItem.mediaId == mediaId) {
+                val newMetadata = mediaItem.mediaMetadata.buildUpon()
+                    .setUserRating(HeartRating(isStarring)).build()
+                session.player.replaceMediaItem(
+                    i,
+                    mediaItem.buildUpon().setMediaMetadata(newMetadata).build()
+                )
+            }
+        }
+        updateMediaNotificationCustomLayout(session)
     }
 
     // ─────────────────────────────────────────────────────────────

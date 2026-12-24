@@ -93,6 +93,14 @@ def _row(c: Candidate, tags: dict | None = None) -> dict:
             **{k: tags[k] for k in ("album_artist", "genre", "track_no", "disc_no", "isrc") if tags.get(k)}}
 
 
+def _remote_meta(c: Candidate) -> dict | None:
+    """The peer's file the index row points at, so its folder picture can be fetched on demand later."""
+    extra = c.extra or {}
+    if extra.get("peer") and extra.get("filename") and extra.get("size"):
+        return {k: extra.get(k) for k in ("peer", "filename", "size", "format") if extra.get(k) is not None}
+    return None
+
+
 async def observe(candidates: list[Candidate]) -> None:
     if not candidates or not get_settings().cfg.soulseek.index_metadata:
         return
@@ -103,7 +111,8 @@ async def observe(candidates: list[Candidate]) -> None:
     queued = False
     async with session_scope() as s:
         await s.execute(insert(CatalogCache).on_conflict_do_nothing(index_elements=[CatalogCache.key]), [
-            {"key": k, "fetched_at": now, "ttl_s": _TTL, "payload_json": {"v": _row(cs[0])}}
+            {"key": k, "fetched_at": now, "ttl_s": _TTL,
+             "payload_json": {"v": {**_row(cs[0]), **({"remote": r} if (r := _remote_meta(cs[0])) else {})}}}
             for k, cs in groups.items()
         ])
         busy = await s.scalar(select(Job.id).where(Job.kind == _KIND, or_(
@@ -177,7 +186,7 @@ async def matching(query: str, limit: int = 12) -> list[Candidate]:
     return [Candidate(provider="soulseek", provider_id=k.removeprefix(_PREFIX), artist=artist, title=title,
                       album=album, year=year, duration_s=duration, page_url="", extra={"format": codec,
                           "artist_art": _url(k, "artist") if portrait else None},
-                      cover_url=_url(k, "cover") if cover else None)
+                      cover_url=_url(k, "cover"))
             for k, artist, title, album, year, duration, codec, cover, portrait in rows]
 
 
@@ -199,13 +208,38 @@ async def decorate(candidates: list[Candidate]) -> list[Candidate]:
     for c, k in zip(candidates, keys, strict=True):
         album, year, cover, art = details.get(k, (None, None, False, False))
         out.append(c.model_copy(update={"album": album or c.album, "year": year or c.year,
-                                       "cover_url": _url(k, "cover") if cover else c.cover_url,
+                                       "cover_url": _url(k, "cover"),
                                        "extra": {**c.extra, **({"artist_art": _url(k, "artist")} if art else {})}}))
     return out
 
 
 async def artwork(id_: str, kind: str) -> bytes | None:
     key_ = "artist_art" if kind == "artist" else "cover"
-    if data := (await cache_get(_PREFIX + id_) or {}).get(key_):
+    k = _PREFIX + id_
+    row = await cache_get(k) or {}
+    if data := row.get(key_):
         return base64.b64decode(data)
-    return None
+    # Not hydrated yet: ask the peer's folder for its own picture (cover.jpg, folder… / artist.jpg) right now and keep
+    # it in the index, so the next request is instant.
+    remote = row.get("remote")
+    p = svc.providers.get("soulseek")
+    if not isinstance(remote, dict) or not isinstance(p, SoulseekProvider):
+        return None
+    parsed = RemoteFile.parse(remote.get("peer"), remote.get("filename"), remote.get("size"), p.cfg)
+    if parsed is None:
+        return None
+    c = Candidate(provider="soulseek", provider_id=parsed.id, artist=row.get("artist") or "",
+                  title=row.get("title") or "", page_url="", extra={**remote, "format": parsed.format})
+    staged = staging_dir_for("soulseek-art", id_)
+    try:
+        data = await p.artwork(c, kind, staged)
+    except (ProviderError, TimeoutError, OSError):
+        data = None
+    finally:
+        await asyncio.to_thread(cleanup_dir, staged)
+    if not data:
+        return None
+    resized = await asyncio.to_thread(prepare_cover, data, 500)
+    row[key_] = base64.b64encode(resized).decode("ascii")
+    await cache_set(k, row, _TTL)
+    return resized

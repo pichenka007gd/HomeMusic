@@ -68,6 +68,8 @@ public class PlayerBottomSheetViewModel extends AndroidViewModel {
     private boolean lyricsSyncState = true;
     private LiveData<LyricsCache> cachedLyricsSource;
     private String currentSongId;
+    private String currentAlbumId;
+    private String currentArtistId;
     private final Observer<LyricsCache> cachedLyricsObserver = this::onCachedLyricsChanged;
 
 
@@ -220,9 +222,14 @@ public class PlayerBottomSheetViewModel extends AndroidViewModel {
             switch (mediaType) {
                 case Constants.MEDIA_TYPE_MUSIC:
                     if (HubTracks.isHub(mediaId)) liveMedia.postValue(HubTracks.song(mediaId));
-                    else if (!TextUtils.isEmpty(mediaId)) songRepository.getSong(mediaId).observe(owner, song -> {
-                        if (java.util.Objects.equals(currentSongId, mediaId)) liveMedia.postValue(song);
-                    });
+                    else if (!TextUtils.isEmpty(mediaId)) {
+                        // Never leave the previous track as the live media while the new one is on its way: the
+                        // heart would be read from it and a click would toggle the previous song.
+                        liveMedia.postValue(new Child(mediaId));
+                        songRepository.getSong(mediaId).observe(owner, song -> {
+                            if (java.util.Objects.equals(currentSongId, mediaId) && song != null) liveMedia.postValue(song);
+                        });
+                    }
                     else liveMedia.postValue(null);
                     descriptionLiveData.postValue(null);
                     break;
@@ -243,10 +250,18 @@ public class PlayerBottomSheetViewModel extends AndroidViewModel {
     }
 
     public void setLiveAlbum(LifecycleOwner owner, String mediaType, String AlbumId) {
+        currentAlbumId = AlbumId;
         if (mediaType != null) {
             switch (mediaType) {
                 case Constants.MEDIA_TYPE_MUSIC:
-                    albumRepository.getAlbum(AlbumId).observe(owner, liveAlbum::postValue);
+                    if (TextUtils.isEmpty(AlbumId)) {
+                        liveAlbum.postValue(null);
+                        break;
+                    }
+                    albumRepository.getAlbum(AlbumId).observe(owner, album -> {
+                        // a late answer for the previous track must not replace the current album
+                        if (java.util.Objects.equals(currentAlbumId, AlbumId)) liveAlbum.postValue(album);
+                    });
                     break;
                 case Constants.MEDIA_TYPE_PODCAST:
                     liveAlbum.postValue(null);
@@ -260,10 +275,17 @@ public class PlayerBottomSheetViewModel extends AndroidViewModel {
     }
 
     public void setLiveArtist(LifecycleOwner owner, String mediaType, String ArtistId) {
+        currentArtistId = ArtistId;
         if (mediaType != null) {
             switch (mediaType) {
                 case Constants.MEDIA_TYPE_MUSIC:
-                    artistRepository.getArtist(ArtistId).observe(owner, liveArtist::postValue);
+                    if (TextUtils.isEmpty(ArtistId)) {
+                        liveArtist.postValue(null);
+                        break;
+                    }
+                    artistRepository.getArtist(ArtistId).observe(owner, artist -> {
+                        if (java.util.Objects.equals(currentArtistId, ArtistId)) liveArtist.postValue(artist);
+                    });
                     break;
                 case Constants.MEDIA_TYPE_PODCAST:
                     liveArtist.postValue(null);
