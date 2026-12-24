@@ -19,6 +19,7 @@ from sqlalchemy.dialects.sqlite import insert
 from starlette.background import BackgroundTask
 
 from app import guest_profiles, listen
+from app.library import cover_cache
 from app.api.medialib import HOME_RADIO, HOME_ROW, album_out, artist_out, track_count
 from app.api.schemas import NdAlbumOut, NdArtistOut, NdArtistPageOut, NdHomeOut
 from app.api.search import search_library, search_results
@@ -241,6 +242,10 @@ async def library_artist(request: Request, artist_id: str):
 
 @router.get("/cover/{cover_id}")
 async def cover(request: Request, cover_id: str, size: int = Query(300, ge=32, le=500)):
+    if hit := await asyncio.to_thread(cover_cache.read, cover_id, size):
+        data, kind = hit
+        return Response(data, media_type=kind, headers={"Cache-Control": "public, max-age=86400"})
+
     async def fetch(nd):
         url, params = nd.cover_art_url_params(cover_id, size)
         return await nd.http.get(url, params=params)
@@ -249,6 +254,7 @@ async def cover(request: Request, cover_id: str, size: int = Query(300, ge=32, l
     kind = result.headers.get("content-type", "").split(";", 1)[0]
     if result.status_code != 200 or kind not in {"image/jpeg", "image/png", "image/webp", "image/gif", "image/avif"}:
         raise HTTPException(404, "Нет обложки")
+    await asyncio.to_thread(cover_cache.write, cover_id, size, result.content)
     return Response(result.content, media_type=kind, headers={"Cache-Control": "public, max-age=86400"})
 
 
