@@ -225,6 +225,15 @@ class PlayEventsTest {
 
     private fun storeWith(n: Int) = PlayEventStore(tmp.root.resolve("q.json")).apply { (1..n).forEach { add(event(it)) } }
 
+    @Test fun onlySendFavoritesWithConfirmedOwner() {
+        val queue = storeWith(0)
+        for (owner in listOf(null, "A", "B")) {
+            queue.add(PlayEvent.favorite("track", "id", true, "event-$owner", null, "app", 1, null, account = owner))
+        }
+        assertEquals(listOf("event-B"), queue.compatibleHead(10, true, account = "B").map { it.eventId })
+        assertEquals(listOf("event-A"), queue.compatibleHead(10, true, account = "A").map { it.eventId })
+    }
+
     @Test
     fun everythingGoesInBatches() {
         val store = storeWith(12)

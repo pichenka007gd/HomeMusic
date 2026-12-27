@@ -199,14 +199,8 @@ public class DownloaderService extends androidx.media3.exoplayer.offline.Downloa
                 @NonNull Download download,
                 @Nullable Exception finalException) {
 
-            if (DownloaderManager.isAutomatic(download.request.data)) {
-                if (download.state == Download.STATE_COMPLETED) {
-                    DownloaderManager.updateRequestDownload(download);
-                } else if (download.state == Download.STATE_FAILED) {
-                    DownloaderManager.forgetRequest(download);
-                }
-                return;
-            }
+            DownloaderManager.updateRequestDownload(download);
+            if (DownloaderManager.isAutomatic(download.request.data)) return;
 
             switch (download.state) {
                 case Download.STATE_DOWNLOADING:
@@ -229,11 +223,9 @@ public class DownloaderService extends androidx.media3.exoplayer.offline.Downloa
                 case Download.STATE_COMPLETED:
                     completedCount.incrementAndGet();
                     DownloaderService.batchCompletedCount = completedCount.get();
-                    DownloaderManager.updateRequestDownload(download);
                     break;
 
                 case Download.STATE_FAILED:
-                    DownloaderManager.forgetRequest(download);
                     failedCount.incrementAndGet();
                     DownloaderService.batchCompletedCount = completedCount.get() + failedCount.get();
                     break;

@@ -15,6 +15,7 @@ import androidx.annotation.Nullable;
 
 import com.bumptech.glide.Glide;
 import com.bumptech.glide.load.engine.DiskCacheStrategy;
+import com.bumptech.glide.signature.ObjectKey;
 import com.eddyizm.tempus.BuildConfig;
 import com.eddyizm.tempus.glide.CustomGlideRequest;
 import com.eddyizm.tempus.util.Preferences;
@@ -91,8 +92,11 @@ public class AlbumArtContentProvider extends ContentProvider {
                     } else {
                         var fileRequest = Glide.with(context)
                                 .asFile()
-                                .load(artworkUriFinal)
+                                .load(artworkUriFinal.toString())
                                 .diskCacheStrategy(DiskCacheStrategy.DATA);
+                        if (albumId != null && !albumId.startsWith("ir_")) {
+                            fileRequest = fileRequest.signature(new ObjectKey(albumId));
+                        }
                         if (Preferences.isDataSavingMode()) {
                             fileRequest = fileRequest.onlyRetrieveFromCache(true);
                         }

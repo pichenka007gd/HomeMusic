@@ -68,14 +68,21 @@ object HomeMusic {
 
     /** A song ♥/♡ goes to the Hub (the server keeps it and mirrors to Navidrome); false when the Hub is off. */
     @JvmStatic
-    fun likeThroughHub(songId: String, liked: Boolean, callback: com.eddyizm.tempus.interfaces.StarCallback): Boolean {
+    fun likeThroughHub(songId: String, liked: Boolean, eventId: String, callback: com.eddyizm.tempus.interfaces.StarCallback): Boolean {
         if (!HubConfig.isEnabled()) return false
+        val account = CatalogFavorites.currentAccount() ?: return false
         io.execute {
             val result = runCatching {
-                HubClient.starSongs(songId, liked, java.util.UUID.randomUUID().toString(),
-                    PlayEvent.iso(System.currentTimeMillis()), HubPlays.client, HubPlays.contextOf(HubTracks.ID_PREFIX + songId))
+                HubClient.withAccountSession(account) {
+                    HubClient.starSongs(songId, liked, eventId,
+                        PlayEvent.iso(System.currentTimeMillis()), HubPlays.client, HubPlays.contextOf(songId))
+                }
             }
-            main.post { if (result.isSuccess) callback.onSuccess() else callback.onError() }
+            main.post {
+                if (account == CatalogFavorites.currentAccount()) {
+                    if (result.isSuccess) callback.onSuccess() else callback.onError()
+                }
+            }
         }
         return true
     }

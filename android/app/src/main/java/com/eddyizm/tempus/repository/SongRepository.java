@@ -309,6 +309,7 @@ public class SongRepository {
     private List<Child> extractSongs(Response<ApiResponse> response, String type) {
         if (response.isSuccessful() && response.body() != null) {
             SubsonicResponse res = response.body().getSubsonicResponse();
+            if (res == null) return new ArrayList<>();
             List<Child> list = null;
             if (type.equals("similarSongs") && res.getSimilarSongs() != null) {
                 list = res.getSimilarSongs().getSongs();
@@ -326,7 +327,7 @@ public class SongRepository {
         App.getSubsonicClientInstance(false).getAlbumSongListClient().getRandomSongs(number, fromYear, toYear).enqueue(new Callback<ApiResponse>() {
             @Override public void onResponse(@NonNull Call<ApiResponse> call, @NonNull Response<ApiResponse> response) {
                 List<Child> songs = new ArrayList<>();
-                if (response.isSuccessful() && response.body() != null && response.body().getSubsonicResponse().getRandomSongs() != null) {
+                if (response.isSuccessful() && response.body() != null && response.body().getSubsonicResponse() != null && response.body().getSubsonicResponse().getRandomSongs() != null) {
                     List<Child> returned = response.body().getSubsonicResponse().getRandomSongs().getSongs();
                     if (returned != null) {
                         songs.addAll(returned);
@@ -334,7 +335,9 @@ public class SongRepository {
                 }
                 randomSongsSample.setValue(songs);
             }
-            @Override public void onFailure(@NonNull Call<ApiResponse> call, @NonNull Throwable t) {}
+            @Override public void onFailure(@NonNull Call<ApiResponse> call, @NonNull Throwable t) {
+                randomSongsSample.setValue(new ArrayList<>());
+            }
         });
         return randomSongsSample;
     }
@@ -353,7 +356,9 @@ public class SongRepository {
                 }
                 randomSongsSample.setValue(songs);
             }
-            @Override public void onFailure(@NonNull Call<ApiResponse> call, @NonNull Throwable t) {}
+            @Override public void onFailure(@NonNull Call<ApiResponse> call, @NonNull Throwable t) {
+                randomSongsSample.setValue(new ArrayList<>());
+            }
         });
         return randomSongsSample;
     }

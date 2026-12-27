@@ -62,7 +62,7 @@ object HubPlays {
                 FavoriteRegistry.Kind.ALBUM -> "album"
                 FavoriteRegistry.Kind.ARTIST -> "artist"
             }
-            val account = if (kind == FavoriteRegistry.Kind.SONG && HubTracks.isHub(id)) CatalogFavorites.currentAccount() ?: return@DecisionListener else null
+            val account = CatalogFavorites.currentAccount() ?: return@DecisionListener
             record(PlayEvent.favorite(type, id, starred, eventId, reverts, client, System.currentTimeMillis(),
                 if (kind == FavoriteRegistry.Kind.SONG) contextOf(id) else type, compensationChain = chain, account = account,
                 launchId = if (kind == FavoriteRegistry.Kind.SONG) launchOf(id)?.id else null,

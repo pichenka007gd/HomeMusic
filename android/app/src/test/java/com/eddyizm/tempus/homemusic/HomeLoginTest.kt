@@ -7,6 +7,29 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class HomeLoginTest {
+    @Test fun registrationUsesOnlyAvailableMethods() {
+        val opts = HubAuthOptions()
+        assertNull(HomeLogin.signupStep(null, true))
+        assertNull(HomeLogin.signupStep(opts, true))
+        opts.emailSignup = true
+        assertEquals(HomeLogin.Step.EMAIL, HomeLogin.signupStep(opts, false))
+        opts.invites = true
+        assertEquals(HomeLogin.Step.SIGNUP, HomeLogin.signupStep(opts, false))
+        opts.emailSignup = false
+        opts.googleClientId = "client"
+        assertEquals(HomeLogin.Step.REGISTER, HomeLogin.signupStep(opts, true))
+        opts.googleOpenSignup = true
+        assertEquals(HomeLogin.Step.SIGNUP, HomeLogin.signupStep(opts, true))
+        assertEquals(HomeLogin.Step.REGISTER, HomeLogin.signupStep(opts, false))
+    }
+
+    @Test fun publicLoginDoesNotDependOnLanPermission() {
+        assertTrue(LocalServers.isInternetHost("https://music.example.com"))
+        for (host in listOf("192.168.10.155", "music.local", "pc", "music.home.arpa", "[fd00::1]")) {
+            assertFalse(LocalServers.isInternetHost("http://$host:4533"))
+        }
+    }
+
     @Test
     fun serverAddressGetsASchemeAndLosesTheSlash() {
         assertEquals("https://203.0.113.10:8444", HomeLogin.normalizeServer(" 203.0.113.10:8444/ "))

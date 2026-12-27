@@ -112,7 +112,7 @@ public class FavoriteRepository {
     private static boolean throughHub(FavoriteRegistry.Record record, String id, String albumId, String artistId,
                                       boolean liked, StarCallback starCallback) {
         if (id == null || albumId != null || artistId != null) return false;
-        return HomeMusic.likeThroughHub(id, liked, new StarCallback() {
+        return HomeMusic.likeThroughHub(id, liked, record.getEventId(), new StarCallback() {
             @Override
             public void onSuccess() {
                 FavoriteRegistry.accept(record);
@@ -135,7 +135,9 @@ public class FavoriteRepository {
 
         try {
             thread.join();
-            favorites = getAllThreadSafe.getFavorites();
+            for (Favorite favorite : getAllThreadSafe.getFavorites()) {
+                if (FavoriteRetryTokens.belongsToCurrentAccount(favorite)) favorites.add(favorite);
+            }
         } catch (InterruptedException e) {
             e.printStackTrace();
         }

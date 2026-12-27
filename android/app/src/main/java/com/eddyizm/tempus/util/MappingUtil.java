@@ -78,7 +78,7 @@ public class MappingUtil {
             Download downloaded = getCachedDownloads().get(media.getId());
             Child effective = downloaded != null ? downloaded : media;
 
-            Uri uri = getUri(media);
+            Uri uri = getUri(media, downloaded);
             // The server's (fresh) cover is the truth; a downloaded row saved without a cover id must not hide it.
             String coverArtId = media.getCoverArtId();
             if (coverArtId == null || coverArtId.isEmpty()) coverArtId = effective.getCoverArtId();
@@ -494,10 +494,13 @@ public class MappingUtil {
     private static volatile Map<String, Download> cachedDownloads;
     private static volatile long cachedDownloadsAt = -1;
 
-    public static Map<String, Download> getCachedDownloads() {
+    private static String cachedServerId;
+
+    public static synchronized Map<String, Download> getCachedDownloads() {
+        String serverId = Preferences.getServerId();
         Map<String, Download> cache = cachedDownloads;
         long now = SystemClock.elapsedRealtime();
-        if (cache != null && cachedDownloadsAt >= 0 && now - cachedDownloadsAt < DOWNLOAD_CACHE_TTL_MS)
+        if (cache != null && serverId != null && serverId.equals(cachedServerId) && cachedDownloadsAt >= 0 && now - cachedDownloadsAt < DOWNLOAD_CACHE_TTL_MS)
             return cache;
 
         Map<String, Download> map = new HashMap<>();
@@ -506,27 +509,17 @@ public class MappingUtil {
                 map.put(download.getId(), download);
         }
         cachedDownloads = map;
+        cachedServerId = serverId;
         cachedDownloadsAt = now;
         return map;
     }
 
-    private static Map<String, String> getDownloadUris() {
-        Map<String, Download> downloads = getCachedDownloads();
-        Map<String, String> uris = new HashMap<>();
-        for (Map.Entry<String, Download> entry : downloads.entrySet()) {
-            if (entry.getValue().getDownloadUri() != null && !entry.getValue().getDownloadUri().isEmpty()) {
-                uris.put(entry.getKey(), entry.getValue().getDownloadUri());
-            }
-        }
-        return uris;
-    }
-
-    private static Uri getUri(Child media) {
+    private static Uri getUri(Child media, Download downloaded) {
         Uri hub = HubTracks.streamUri(media);
         if (hub != null) return hub;
 
-        String localUri = getDownloadUris().get(media.getId());
-        if (localUri != null) {
+        String localUri = downloaded == null ? null : downloaded.getDownloadUri();
+        if (localUri != null && !localUri.isEmpty()) {
             return Uri.parse(localUri);
         }
 

@@ -33,6 +33,7 @@ import com.eddyizm.tempus.lan.LanRemoteSession
 import com.eddyizm.tempus.service.MediaService
 import com.eddyizm.tempus.subsonic.models.Child
 import com.eddyizm.tempus.ui.components.NowPlayingArtworkPager
+import com.eddyizm.tempus.homemusic.HubTracks
 import com.eddyizm.tempus.ui.dialog.PlaylistChooserDialog
 import com.eddyizm.tempus.util.Constants
 import com.eddyizm.tempus.util.DownloadUtil
@@ -221,8 +222,13 @@ class PlayerCoverFragment : Fragment() {
         playerBottomSheetViewModel.getLiveMedia().observe(viewLifecycleOwner) { song ->
             val binding = bind ?: return@observe
             if (song != null) {
+                val catalog = HubTracks.isHub(song.id)
+                binding.innerButtonTopRight.visibility = if (catalog) View.GONE else View.VISIBLE
+                binding.innerButtonBottomLeft.visibility = if (catalog) View.GONE else View.VISIBLE
                 binding.innerButtonTopLeft.setOnClickListener {
-                    if (Preferences.getDownloadDirectoryUri() == null) {
+                    if (catalog) {
+                        HubTracks.download(requireContext(), song)
+                    } else if (Preferences.getDownloadDirectoryUri() == null) {
                         DownloadUtil.getDownloadTracker(requireContext()).download(
                             MappingUtil.mapDownload(song),
                             Download(song)

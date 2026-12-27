@@ -1,6 +1,7 @@
 package com.eddyizm.tempus.homemusic
 
 import com.eddyizm.tempus.database.AppDatabase
+import com.eddyizm.tempus.repository.DownloadRepository
 import com.eddyizm.tempus.subsonic.models.AlbumID3
 import com.eddyizm.tempus.subsonic.models.ArtistID3
 import com.eddyizm.tempus.subsonic.models.Child
@@ -21,7 +22,7 @@ object LocalSearch {
     fun search(query: String?): Result {
         val tokens = tokens(query)
         if (tokens.isEmpty()) return Result(emptyList(), emptyList(), emptyList())
-        val downloads: List<Child> = AppDatabase.getInstance().downloadDao().getAllSync() ?: emptyList()
+        val downloads: List<Child> = DownloadRepository.currentDownloads(AppDatabase.getInstance().downloadDao().getAllSync())
         val songs = filter(downloads, tokens)
         val albums = songs.filter { !it.albumId.isNullOrBlank() }
             .groupBy { it.albumId!! }

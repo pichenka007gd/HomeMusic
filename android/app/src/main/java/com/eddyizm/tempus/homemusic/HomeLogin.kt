@@ -44,7 +44,7 @@ import java.util.concurrent.TimeUnit
  */
 @OptIn(UnstableApi::class)
 class HomeLogin private constructor(private val fragment: Fragment, private val b: FragmentHomemusicLoginBinding) {
-    private enum class Step { SERVER, ACCOUNT, REGISTER, EMAIL }
+    internal enum class Step { SERVER, ACCOUNT, SIGNUP, REGISTER, EMAIL }
 
     private var step = Step.SERVER
     private var server = ""
@@ -62,7 +62,10 @@ class HomeLogin private constructor(private val fragment: Fragment, private val 
         override fun handleOnBackPressed() {
             when {
                 busy -> Unit
-                step == Step.REGISTER && googleToken == null || step == Step.EMAIL -> show(Step.ACCOUNT)
+                step == Step.REGISTER || step == Step.EMAIL -> {
+                    val start = signupStep(options, Flavors.hasGoogleSignIn())
+                    show(if (start == Step.SIGNUP && googleToken == null) Step.SIGNUP else Step.ACCOUNT)
+                }
                 else -> show(Step.SERVER)
             }
         }
@@ -70,7 +73,7 @@ class HomeLogin private constructor(private val fragment: Fragment, private val 
 
     private fun str(id: Int, vararg args: Any): String = fragment.getString(id, *args)
 
-    private fun alive(): Boolean = fragment.isAdded && fragment.view != null
+    private fun alive(): Boolean = fragment.isAdded && fragment.view === b.root
 
     private fun init() {
         ViewCompat.setOnApplyWindowInsetsListener(b.hmLoginRoot) { v, insets ->
@@ -113,7 +116,13 @@ class HomeLogin private constructor(private val fragment: Fragment, private val 
 
         b.hmLoginPrimary.setOnClickListener { primary() }
         b.hmLoginServerRow.setOnClickListener { show(Step.SERVER) }
-        b.hmLoginSwitch.setOnClickListener { show(if (step == Step.ACCOUNT) Step.REGISTER else Step.ACCOUNT) }
+        b.hmLoginSwitch.setOnClickListener {
+            when (step) {
+                Step.SERVER -> checkServer(create = true)
+                Step.ACCOUNT -> if (options == null) checkServer(create = true) else startSignup()
+                else -> show(Step.ACCOUNT)
+            }
+        }
         b.hmLoginEmailSwitch.setOnClickListener { show(Step.EMAIL) }
         b.hmLoginResend.setOnClickListener { sendEmailCode() }
         b.hmLoginGoogle.setOnClickListener { google() }
@@ -166,8 +175,8 @@ class HomeLogin private constructor(private val fragment: Fragment, private val 
         // the email form before its letter: only the address
         val awaiting = email && emailSent == null
         val newAccount = next == Step.REGISTER || email
-        val hub = hubOffers()
-        val emailSignup = hub && options?.emailSignup == true
+        val choosing = next == Step.SIGNUP
+        val emailSignup = options?.emailSignup == true
         b.hmLoginServerStep.isVisible = next == Step.SERVER
         b.hmLoginAccountStep.isVisible = next != Step.SERVER
         b.hmLoginServerLabel.text = server
@@ -179,8 +188,8 @@ class HomeLogin private constructor(private val fragment: Fragment, private val 
         else InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS or
             InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
         b.hmLoginResend.isVisible = email && !awaiting
-        b.hmLoginUserLayout.isVisible = !awaiting
-        b.hmLoginUserLayout.hint = str(if (next == Step.ACCOUNT && emailSignup) R.string.homemusic_login_user_or_email
+        b.hmLoginUserLayout.isVisible = !awaiting && !choosing
+        b.hmLoginUserLayout.hint = str(if (next == Step.ACCOUNT && options != null) R.string.homemusic_login_user_or_email
         else R.string.homemusic_login_user)
         b.hmLoginPasswordLayout.isVisible = !awaiting && (next == Step.ACCOUNT || (newAccount && !google))
         b.hmLoginPassword2Layout.isVisible = !awaiting && newAccount && !google
@@ -188,25 +197,28 @@ class HomeLogin private constructor(private val fragment: Fragment, private val 
         b.hmLoginSubtitle.text = when (next) {
             Step.SERVER -> str(R.string.homemusic_login_server_subtitle)
             Step.ACCOUNT -> str(R.string.homemusic_login_account_subtitle)
+            Step.SIGNUP -> str(R.string.homemusic_login_choose_signup)
             Step.REGISTER -> if (google) str(R.string.homemusic_login_google_register_subtitle, googleEmail ?: "")
             else str(R.string.homemusic_login_register_subtitle)
             Step.EMAIL -> emailSent?.let { str(R.string.homemusic_login_email_sent, it) }
                 ?: str(R.string.homemusic_login_email_subtitle)
         }
+        b.hmLoginPrimary.isVisible = !choosing || options?.invites == true
         b.hmLoginPrimary.text = str(when (next) {
             Step.SERVER -> R.string.homemusic_login_next
             Step.ACCOUNT -> R.string.homemusic_login_sign_in
+            Step.SIGNUP -> R.string.homemusic_login_to_register
             Step.REGISTER -> R.string.homemusic_login_create
             Step.EMAIL -> if (awaiting) R.string.homemusic_login_email_send else R.string.homemusic_login_create
         })
-        b.hmLoginSwitch.isVisible = hub && next != Step.SERVER && !google
-        b.hmLoginSwitch.text = str(if (next == Step.ACCOUNT) R.string.homemusic_login_to_register else R.string.homemusic_login_to_account)
-        b.hmLoginEmailSwitch.isVisible = next == Step.ACCOUNT && emailSignup
-        b.hmLoginGoogle.isVisible = next == Step.ACCOUNT && hub && !options?.googleClientId.isNullOrBlank() &&
-            Flavors.hasGoogleSignIn()
+        b.hmLoginSwitch.text = str(if (next == Step.SERVER || next == Step.ACCOUNT) R.string.homemusic_login_create else R.string.homemusic_login_to_account)
+        b.hmLoginEmailSwitch.isVisible = choosing && emailSignup
+        b.hmLoginGoogle.isVisible = (next == Step.ACCOUNT || choosing && options?.googleOpenSignup == true) &&
+            !options?.googleClientId.isNullOrBlank() && Flavors.hasGoogleSignIn()
+        b.hmLoginGoogle.text = str(if (choosing) R.string.homemusic_login_google_signup else R.string.homemusic_login_google)
         b.hmLoginHint.text = when (next) {
-            Step.SERVER -> ""
-            Step.ACCOUNT -> if (!hub) "" else str(if (emailSignup) R.string.homemusic_login_hint_email else R.string.homemusic_login_hint)
+            Step.SERVER, Step.ACCOUNT -> ""
+            Step.SIGNUP -> if (b.hmLoginGoogle.isVisible) str(R.string.homemusic_login_google_hint) else ""
             Step.REGISTER -> str(R.string.homemusic_login_register_hint)
             Step.EMAIL -> str(if (awaiting) R.string.homemusic_login_email_hint else R.string.homemusic_login_register_hint)
         }
@@ -216,6 +228,7 @@ class HomeLogin private constructor(private val fragment: Fragment, private val 
         if (!changed && !email) return
         when (next) {
             Step.SERVER -> b.hmLoginServer.requestFocus()
+            Step.SIGNUP -> b.hmLoginRoot.scrollTo(0, 0)
             Step.ACCOUNT -> (if (b.hmLoginUser.text.isNullOrEmpty()) b.hmLoginUser else b.hmLoginPassword).requestFocus()
             Step.REGISTER -> b.hmLoginCode.requestFocus()
             Step.EMAIL -> if (awaiting) { if (changed) b.hmLoginEmail.requestFocus() } else b.hmLoginCode.requestFocus()
@@ -235,9 +248,16 @@ class HomeLogin private constructor(private val fragment: Fragment, private val 
         if (left > 0) b.hmLoginResend.postDelayed(resendTick, 1000)
     }
 
-    /** The Hub answered and its accounts are for this server: registration and Google make sense. */
-    private fun hubOffers(): Boolean {
-        return options?.invites == true && hubServer.isNotBlank()
+    private fun startSignup() {
+        val first = signupStep(options, Flavors.hasGoogleSignIn())
+        if (first == null) {
+            showError(str(if (options == null) R.string.homemusic_login_no_hub else R.string.homemusic_login_signup_closed))
+            return
+        }
+        b.hmLoginPassword.text = null
+        b.hmLoginPassword2.text = null
+        b.hmLoginUser.text = null
+        show(first)
     }
 
     private fun setBusy(value: Boolean) {
@@ -277,9 +297,10 @@ class HomeLogin private constructor(private val fragment: Fragment, private val 
                 val password = b.hmLoginPassword.text.toString()
                 if (!required(b.hmLoginUserLayout, user) || !required(b.hmLoginPasswordLayout, password)) return
                 // the player knows only names: the Hub tells the one for this email
-                if ('@' in user && hubOffers()) hubThenSignIn { (HubClient.loginByEmail(user, password).username ?: user) to password }
+                if ('@' in user && options != null) hubThenSignIn { (HubClient.loginByEmail(user, password).username ?: user) to password }
                 else signIn(user, password)
             }
+            Step.SIGNUP -> show(Step.REGISTER)
             Step.REGISTER -> register()
             Step.EMAIL -> if (emailSent == null) sendEmailCode() else registerByEmail()
         }
@@ -287,7 +308,7 @@ class HomeLogin private constructor(private val fragment: Fragment, private val 
 
     // --- step 1: the server -----------------------------------------------------------------
 
-    private fun checkServer() {
+    private fun checkServer(create: Boolean = false) {
         val address = LocalServers.music(b.hmLoginServer.text.toString())
         if (address == null) {
             b.hmLoginServerLayout.error = str(R.string.homemusic_login_server_bad)
@@ -299,13 +320,17 @@ class HomeLogin private constructor(private val fragment: Fragment, private val 
             b.hmLoginHubLayout.error = str(R.string.homemusic_login_hub_bad)
             return
         }
+        if (LocalServers.isInternetHost(address) && LocalServers.isInternetHost(hub)) {
+            checkEndpoints(address, hub, create)
+            return
+        }
         (fragment as LoginFragment).withLocalNetworkPermission(
-            { if (alive()) checkEndpoints(address, hub) },
+            { if (alive()) checkEndpoints(address, hub, create) },
             { if (alive()) b.hmLoginServerLayout.error = str(R.string.homemusic_login_lan_permission) },
         )
     }
 
-    private fun checkEndpoints(address: String, hub: String) {
+    private fun checkEndpoints(address: String, hub: String, create: Boolean) {
         setBusy(true)
         HomeMusic.io.execute {
             val result = probe(address)
@@ -315,6 +340,11 @@ class HomeLogin private constructor(private val fragment: Fragment, private val 
                 if (!alive()) return@post
                 when (result) {
                     PROBE_OK -> {
+                        if (create && opts == null) {
+                            setBusy(false)
+                            showError(str(R.string.homemusic_login_no_hub))
+                            return@post
+                        }
                         // The new deployment must never inherit another server's credentials or Hub fallback.
                         resetPreferences()
                         HubWebHolder.destroy()
@@ -334,7 +364,7 @@ class HomeLogin private constructor(private val fragment: Fragment, private val 
                             b.hmLoginServer.setText(address)
                             b.hmLoginHub.setText(hub)
                             setBusy(false)
-                            show(Step.ACCOUNT)
+                            if (create) startSignup() else show(Step.ACCOUNT)
                         }
                     }
                     PROBE_NOT_MUSIC -> { setBusy(false); b.hmLoginServerLayout.error = str(R.string.homemusic_login_server_not_music) }
@@ -537,6 +567,17 @@ class HomeLogin private constructor(private val fragment: Fragment, private val 
     }
 
     companion object {
+        internal fun signupStep(options: HubAuthOptions?, googleAvailable: Boolean): Step? {
+            if (options == null) return null
+            val google = googleAvailable && options.googleOpenSignup && !options.googleClientId.isNullOrBlank()
+            return when {
+                google || options.invites && options.emailSignup -> Step.SIGNUP
+                options.invites -> Step.REGISTER
+                options.emailSignup -> Step.EMAIL
+                else -> null
+            }
+        }
+
         private const val PROBE_OK = 0
         private const val PROBE_UNREACHABLE = 1
         private const val PROBE_NOT_MUSIC = 2

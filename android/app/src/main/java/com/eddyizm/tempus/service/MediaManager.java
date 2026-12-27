@@ -61,6 +61,7 @@ public class MediaManager {
     private static WeakReference<MediaBrowser> attachedBrowserRef = new WeakReference<>(null);
     public static AtomicBoolean justStarted = new AtomicBoolean(false);
     public static AtomicBoolean continuousPlayIsRunning = new AtomicBoolean(false);
+    private static final java.util.concurrent.atomic.AtomicLong queueGeneration = new java.util.concurrent.atomic.AtomicLong();
 
     private static final ExecutorService backgroundExecutor = Executors.newSingleThreadExecutor();
 
@@ -172,6 +173,7 @@ public class MediaManager {
     }
 
     public static void reset(ListenableFuture<MediaBrowser> mediaBrowserListenableFuture) {
+        queueGeneration.incrementAndGet();
         if (mediaBrowserListenableFuture != null) {
             mediaBrowserListenableFuture.addListener(() -> {
                 try {
@@ -280,6 +282,7 @@ public class MediaManager {
     public static void startQueue(ListenableFuture<MediaBrowser> mediaBrowserListenableFuture, List<Child> media, int startIndex, long startPositionMs) {
         HubPlays.onQueueStarted(media);
         if (LanRemoteSession.routeSongs(media, "replace", startIndex, startPositionMs)) return;
+        long generation = queueGeneration.incrementAndGet();
         if (mediaBrowserListenableFuture != null) {
 
             mediaBrowserListenableFuture.addListener(() -> {
@@ -295,7 +298,7 @@ public class MediaManager {
                             final List<MediaItem> items = MappingUtil.mapMediaItems(media);
 
                             new Handler(Looper.getMainLooper()).post(() -> {
-                                if (LanRemoteSession.isActive()) return;
+                                if (LanRemoteSession.isActive() || generation != queueGeneration.get()) return;
                                 justStarted.set(true);
                                 browser.setMediaItems(items, startIndex, startPositionMs);
                                 browser.prepare();
@@ -305,7 +308,7 @@ public class MediaManager {
                                     public void onTimelineChanged(Timeline timeline, int reason) {
                                         int itemCount = browser.getMediaItemCount();
                                         if (itemCount > 0 && startIndex >= 0 && startIndex < itemCount) {
-                                            if (LanRemoteSession.isActive()) { browser.removeListener(this); return; }
+                                            if (LanRemoteSession.isActive() || generation != queueGeneration.get()) { browser.removeListener(this); return; }
                                             browser.seekTo(startIndex, startPositionMs);
                                             browser.play();
                                             browser.removeListener(this);
@@ -318,7 +321,7 @@ public class MediaManager {
                                 browser.addListener(timelineListener);
                             });
 
-                            if (!LanRemoteSession.isActive()) enqueueDatabase(media, true, 0);
+                            if (!LanRemoteSession.isActive() && generation == queueGeneration.get()) enqueueDatabase(media, true, 0);
                         });
                     }
                 } catch (ExecutionException | InterruptedException e) {
@@ -331,11 +334,12 @@ public class MediaManager {
     public static void startQueue(ListenableFuture<MediaBrowser> mediaBrowserListenableFuture, Child media) {
         HubPlays.onQueueStarted(null);
         if (LanRemoteSession.routeSongs(Collections.singletonList(media), "replace", 0)) return;
+        long generation = queueGeneration.incrementAndGet();
         if (mediaBrowserListenableFuture != null) {
             mediaBrowserListenableFuture.addListener(() -> {
                 try {
                     if (mediaBrowserListenableFuture.isDone()) {
-                        if (LanRemoteSession.isActive()) return;
+                        if (LanRemoteSession.isActive() || generation != queueGeneration.get()) return;
                         MediaBrowser browser = mediaBrowserListenableFuture.get();
                         justStarted.set(true);
                         browser.setMediaItem(MappingUtil.mapMediaItem(media));
@@ -698,7 +702,7 @@ public class MediaManager {
     public static void continuousPlay(MediaItem mediaItem,
                                       QueueTarget queueTarget,
                                       @Nullable Runnable onComplete) {
-        if (continuousPlayIsRunning.get() || !Preferences.isInstantMixUsable()) {
+        if (mediaItem == null || continuousPlayIsRunning.get() || !Preferences.isInstantMixUsable()) {
             Log.d(TAG, "Continuous Play: already running");
             if (onComplete != null) onComplete.run();
             return;
@@ -713,6 +717,7 @@ public class MediaManager {
 
         Preferences.setLastInstantMix();
         continuousPlayIsRunning.set(true);
+        long generation = queueGeneration.get();
 
         // keep only NUMBER_TRACKS_KEEP_IN_QUEUE items in queue before starting continuous play
         // (HomeMusic: not under shuffle, where items before the current one on the timeline may be still to play)
@@ -734,9 +739,19 @@ public class MediaManager {
                 getSongRepository().getContinuousMix(trackId, artistId, 25);
 
         instantMix.observeForever(new Observer<List<Child>>() {
+            private boolean stale() {
+                Player current = queueTarget.livePlayer();
+                if (generation == queueGeneration.get() && current == player && current.getMediaItemCount() > 0) return false;
+                continuousPlayIsRunning.set(false);
+                if (onComplete != null) onComplete.run();
+                if (current != null) QueueAhead.check(current, queueTarget);
+                return true;
+            }
+
             @Override
             public void onChanged(List<Child> media) {
                 instantMix.removeObserver(this);
+                if (stale()) return;
 
                 // Filter against current queue before deciding if we need fallback.
                 // getSimilarSongs2 doesn't know what's already queued, so it may
@@ -748,6 +763,7 @@ public class MediaManager {
                         int at = enqueueAfterLast(queueTarget, filtered);
                         continuousPlayIsRunning.set(false);
                         QueueAhead.extended(queueTarget.livePlayer(), at, filtered.size());
+                        if (onComplete != null) onComplete.run();
                         return;
                     }
                 }
@@ -759,6 +775,7 @@ public class MediaManager {
                         @Override
                         public void onChanged(List<Child> random) {
                             randomSongs.removeObserver(this);
+                            if (stale()) return;
                             int at = -1, added = 0;
                             if (random != null && !random.isEmpty()) {
                                 List<Child> filtered = dedupAgainstQueue(random, queueTarget);
@@ -774,12 +791,14 @@ public class MediaManager {
                             }
                             continuousPlayIsRunning.set(false);
                             QueueAhead.extended(queueTarget.livePlayer(), at, added);
+                            if (onComplete != null) onComplete.run();
                         }
                     });
                 } else {
                     Log.w(TAG, "Continuous Play: no new similar tracks, random fallback disabled");
                     continuousPlayIsRunning.set(false);
                     QueueAhead.extended(queueTarget.livePlayer(), -1, 0);
+                    if (onComplete != null) onComplete.run();
                 }
             }
         });

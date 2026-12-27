@@ -1,5 +1,6 @@
 package com.eddyizm.tempus.homemusic
 
+import com.eddyizm.tempus.util.Preferences
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 data class HubLoginTarget(val music: String, val base: String, val username: String, val password: String) {
@@ -17,6 +18,36 @@ object LocalServers {
     fun music(input: String): String? = endpoint(input, 4533)
 
     fun hub(input: String): String? = endpoint(input, 8080)
+
+    fun isInternetHost(address: String): Boolean {
+        val host = address.toHttpUrlOrNull()?.host?.trimEnd('.') ?: return false
+        return '.' in host && host.any { it.isLetter() } && !host.endsWith(".local") &&
+            !host.endsWith(".lan") && !host.endsWith(".home.arpa")
+    }
+
+    @JvmStatic
+    fun currentDownload(uri: String?): Boolean = !HubConfig.isEnabled() ||
+        ownsDownload(uri, Preferences.getServer(), Preferences.getLocalAddress(), Preferences.getUser())
+
+    internal fun ownsDownload(uri: String?, server: String?, local: String?, user: String?): Boolean {
+        if (uri == null || user.isNullOrBlank() || server.isNullOrBlank()) return false
+        if (uri.startsWith("content://")) return Preferences.getDownloadDirectoryUri() != null
+        val url = uri.toHttpUrlOrNull() ?: return false
+        if (url.queryParameter("u") != user) return false
+        val endpoint = url.newBuilder().query(null).fragment(null).build().toString()
+        return listOfNotNull(server, local).any { base ->
+            val rest = base.trimEnd('/') + "/rest/"
+            endpoint == rest + "download" || endpoint == rest + "stream"
+        }
+    }
+
+    @JvmStatic
+    fun artworkKey(model: String): String {
+        val url = model.toHttpUrlOrNull() ?: return model
+        if (!url.encodedPath.endsWith("/rest/getCoverArt") || url.queryParameter("u").isNullOrEmpty()) return model
+        return url.newBuilder().removeAllQueryParameters("t").removeAllQueryParameters("s")
+            .removeAllQueryParameters("p").build().toString()
+    }
 
     fun suggestedHub(music: String): String? = music.toHttpUrlOrNull()?.newBuilder()
         ?.port(8080)?.encodedPath("/")?.query(null)?.fragment(null)?.build()?.toString()?.trimEnd('/')

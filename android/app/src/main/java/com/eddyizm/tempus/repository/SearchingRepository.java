@@ -1,14 +1,10 @@
 package com.eddyizm.tempus.repository;
 
-import android.os.Handler;
-import android.os.Looper;
-
 import androidx.annotation.NonNull;
 import androidx.lifecycle.MutableLiveData;
 import androidx.media3.common.util.UnstableApi;
 
 import com.eddyizm.tempus.App;
-import com.eddyizm.tempus.R;
 import com.eddyizm.tempus.database.AppDatabase;
 import com.eddyizm.tempus.database.dao.RecentSearchDao;
 import com.eddyizm.tempus.model.RecentSearch;
@@ -16,12 +12,9 @@ import com.eddyizm.tempus.subsonic.base.ApiResponse;
 import com.eddyizm.tempus.subsonic.models.AlbumID3;
 import com.eddyizm.tempus.subsonic.models.ArtistID3;
 import com.eddyizm.tempus.subsonic.models.Child;
-import com.eddyizm.tempus.subsonic.models.Playlist;
-import com.eddyizm.tempus.subsonic.models.PlaylistWithSongs;
 import com.eddyizm.tempus.subsonic.models.SearchResult2;
 import com.eddyizm.tempus.subsonic.models.SearchResult3;
 import com.eddyizm.tempus.util.Preferences;
-import com.eddyizm.tempus.ui.fragment.SearchFragment;
 
 import java.io.IOException;
 import java.util.ArrayList;
@@ -63,8 +56,9 @@ public class SearchingRepository {
     @UnstableApi
     private static final ExecutorService SEARCH_ALL = Executors.newSingleThreadExecutor();
 
-    public MutableLiveData<SearchResult3> search3(SearchFragment sf, String query) {
-        MutableLiveData<SearchResult3> result = new MutableLiveData<>();
+    public MutableLiveData<List<Child>> allSongs(String query) {
+        MutableLiveData<List<Child>> result = new MutableLiveData<>();
+        var client = App.getSubsonicClientInstance(false).getSearchingClient();
 
         SEARCH_ALL.execute(() -> {
             List<Child> allSongs = new ArrayList<>();
@@ -74,12 +68,11 @@ public class SearchingRepository {
 
             while (hasMore) {
                 try {
-                    Response<ApiResponse> response = App.getSubsonicClientInstance(false)
-                            .getSearchingClient()
+                    Response<ApiResponse> response = client
                             .search3(query, limit, offset, 0, 0, 0, 0)
                             .execute();
 
-                    if (response.isSuccessful() && response.body() != null) {
+                    if (response.isSuccessful() && response.body() != null && response.body().getSubsonicResponse() != null) {
                         SearchResult3 tmp = response.body().getSubsonicResponse().getSearchResult3();
                         if (tmp != null && tmp.getSongs() != null && !tmp.getSongs().isEmpty()) {
                             List<Child> fetchedSongs = tmp.getSongs();
@@ -98,27 +91,13 @@ public class SearchingRepository {
                     hasMore = false;
                 }
             }
-            PlaylistWithSongs pws = new PlaylistWithSongs("allsongs", allSongs);
-            pws.setSongCount(allSongs.size());
-            List<Playlist> lpws = new ArrayList<>();
-            lpws.add(pws);
-            long duration = 0;
-            for (Child song: allSongs) {
-                if (song != null && song.getDuration() != null) {
-                    duration += song.getDuration();
-                }
-            }
-            pws.setDuration(duration);
-
-            if (allSongs.isEmpty() || !sf.isCurrentSearch(query)) return;  // nothing to replace the local row with
-            new Handler(Looper.getMainLooper()).post(() -> {
-                if (sf.getView() != null && sf.isAdded() && sf.isCurrentSearch(query)) {
-                    pws.setName(sf.getView().getContext().getString(R.string.search_all_songs, String.valueOf(allSongs.size())));
-                    sf.updateUI(lpws);
-                }
-            });
+            result.postValue(allSongs);
         });
+        return result;
+    }
 
+    public MutableLiveData<SearchResult3> search3(String query) {
+        MutableLiveData<SearchResult3> result = new MutableLiveData<>();
         App.getSubsonicClientInstance(false)
                 .getSearchingClient()
                 .search3(query, 20, 0, 20, 0, 20, 0)

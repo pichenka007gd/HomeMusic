@@ -55,6 +55,7 @@ class AuthOptionsOut(BaseModel):
     invites: bool = True
     email_signup: bool = False
     google_client_id: str | None = None
+    google_open_signup: bool = False
     google_web_enabled: bool = False
     guest_enabled: bool = False
     # the public address of the Navidrome these accounts are for: the app offers registration only for it

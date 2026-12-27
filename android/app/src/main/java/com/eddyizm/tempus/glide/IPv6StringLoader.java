@@ -11,6 +11,7 @@ import com.bumptech.glide.load.model.ModelLoaderFactory;
 import com.bumptech.glide.load.model.MultiModelLoaderFactory;
 import com.bumptech.glide.signature.ObjectKey;
 import com.eddyizm.tempus.util.ClientCertManager;
+import com.eddyizm.tempus.homemusic.LocalServers;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -40,7 +41,7 @@ public class IPv6StringLoader implements ModelLoader<String, InputStream> {
         if (!handles(model)) {
             return null;
         }
-        return new LoadData<>(new ObjectKey(model), new IPv6StreamFetcher(client, model));
+        return new LoadData<>(new ObjectKey(LocalServers.artworkKey(model)), new IPv6StreamFetcher(client, model));
     }
 
     private static class IPv6StreamFetcher implements DataFetcher<InputStream> {

@@ -213,6 +213,7 @@ public class SearchFragment extends Fragment implements ClickCallback {
 
     public void setSearchSuggestions(String query) {
         searchViewModel.getSearchSuggestion(query).observe(getViewLifecycleOwner(), suggestions -> {
+            if (bind == null || !query.contentEquals(bind.searchView.getText())) return;
             bind.searchViewSuggestionContainer.removeAllViews();
 
             for (String suggestion : suggestions) {
@@ -253,6 +254,7 @@ public class SearchFragment extends Fragment implements ClickCallback {
         }
     }
     private int searchSequence = 0;
+    private List<Child> fullSongs = Collections.emptyList();
     private List<Child> localSongs = Collections.emptyList();
     private List<AlbumID3> localAlbums = Collections.emptyList();
     private List<ArtistID3> localArtists = Collections.emptyList();
@@ -273,6 +275,7 @@ public class SearchFragment extends Fragment implements ClickCallback {
 
     private void performSearch(String query) {
         final int sequence = ++searchSequence;
+        fullSongs = Collections.emptyList();
         localSongs = Collections.emptyList();
         localAlbums = Collections.emptyList();
         localArtists = Collections.emptyList();
@@ -294,7 +297,12 @@ public class SearchFragment extends Fragment implements ClickCallback {
             });
         });
 
-        searchViewModel.search3(this, query).observe(getViewLifecycleOwner(), result -> {
+        searchViewModel.allSongs(query).observe(getViewLifecycleOwner(), songs -> {
+            if (sequence != searchSequence || bind == null || songs.isEmpty()) return;
+            fullSongs = songs;
+            renderCombined();
+        });
+        searchViewModel.search3(query).observe(getViewLifecycleOwner(), result -> {
             if (sequence != searchSequence || bind == null) return;
             serverAnswered = true;
             HomeMusic.main.removeCallbacks(serverTimeout);
@@ -311,11 +319,11 @@ public class SearchFragment extends Fragment implements ClickCallback {
     /** Local (the files on the phone) and server results together, in that order, without duplicates. */
     private void renderCombined() {
         if (bind == null) return;
-        List<Child> songs = mergeById(localSongs, serverSongs);
+        List<Child> songs = mergeById(localSongs, serverSongs.isEmpty() ? fullSongs.subList(0, Math.min(20, fullSongs.size())) : serverSongs);
         List<AlbumID3> albums = mergeAlbums(localAlbums, serverAlbums);
         List<ArtistID3> artists = mergeArtists(localArtists, serverArtists);
         renderSearch(songs, albums, artists, !serverAnswered);
-        showPlayAll(songs);
+        showPlayAll(fullSongs.isEmpty() ? songs : mergeById(localSongs, mergeById(fullSongs, serverSongs)));
     }
 
     /** Shows the sections that have something; [waiting] keeps the "nothing found" panel away while the server answers. */
@@ -383,11 +391,6 @@ public class SearchFragment extends Fragment implements ClickCallback {
         for (ArtistID3 artist : local) if (artist != null && artist.getId() != null) merged.put(artist.getId(), artist);
         if (server != null) for (ArtistID3 artist : server) if (artist != null && artist.getId() != null) merged.putIfAbsent(artist.getId(), artist);
         return new ArrayList<>(merged.values());
-    }
-
-    /** True while [query] is the search the screen is showing (a slow answer of a previous query must not apply). */
-    public boolean isCurrentSearch(String query) {
-        return searchViewModel != null && query != null && query.equals(searchViewModel.getQuery());
     }
 
     private boolean isQueryValid(String query) {

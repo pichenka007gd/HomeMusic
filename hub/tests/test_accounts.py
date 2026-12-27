@@ -295,8 +295,8 @@ async def test_options_tell_about_google(env, monkeypatch):
     async with env["client"]() as c:
         r = await c.get("/api/auth/options")
         assert r.json() == {"invites": True, "email_signup": False, "google_client_id": CLIENT_ID,
-                            "google_web_enabled": False, "guest_enabled": False,
-                            "music_url": "https://music.test:8444"}
+                            "google_web_enabled": False, "google_open_signup": False, "guest_enabled": False,
+                            "music_url": "https://music.test:8444", "music_local_url": ""}
         from app import config
 
         monkeypatch.setenv("GOOGLE_CLIENT_ID", "")
@@ -576,6 +576,21 @@ async def test_google_tokens_are_checked(env):
             assert r.status_code == 401, (token, r.text)
     statuses = {i["id"]: i["status"] for i in (await env["admin"].get("/api/admin/invites")).json()}
     assert statuses[inv["id"]] == "active"
+
+
+async def test_android_google_signup_without_invite(env):
+    from app.config import get_settings
+
+    get_settings().google_open_signup = True
+    async with env["client"]() as c:
+        assert (await c.get("/api/auth/options")).json()["google_open_signup"] is True
+        first = await c.post("/api/auth/google", json={"id_token": google_token()})
+        assert first.status_code == 200, first.text
+        account = first.json()
+        assert not account["is_admin"]
+        assert env["nd"]["users"][account["username"]]["password"] == account["password"]
+        again = await c.post("/api/auth/google", json={"id_token": google_token()})
+        assert again.json()["username"] == account["username"] and len(env["nd"]["users"]) == 3
 
 
 async def test_public_google_web_registers_once_without_disclosing_password(env):

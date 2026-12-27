@@ -47,6 +47,7 @@ class HubAuthOptions {
     /** Registration by email: a code in a letter, no invite needed. */
     @SerializedName("email_signup") var emailSignup: Boolean = false
     @SerializedName("google_client_id") var googleClientId: String? = null
+    @SerializedName("google_open_signup") var googleOpenSignup: Boolean = false
     /** Public address of the music server these accounts are for. */
     @SerializedName("music_url") var musicUrl: String? = null
     /** The same Navidrome on the home network: streamed directly at home, no internet round trip. */

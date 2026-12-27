@@ -8,6 +8,23 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class LocalServersTest {
+    @Test fun downloadsBelongToTheirServerAndUser() {
+        fun mine(uri: String) = LocalServers.ownsDownload(uri, "https://music.example.com", "http://pc:4533", "anna")
+        assertTrue(mine("https://music.example.com/rest/download?u=anna&id=15"))
+        assertTrue(mine("http://pc:4533/rest/stream?u=anna&id=15"))
+        assertFalse(mine("http://pc:4533/rest/download?u=boris&id=15"))
+        assertFalse(mine("https://other.example.com/rest/download?u=anna&id=15"))
+        assertFalse(mine("https://music.example.com/rest/download?id=15"))
+    }
+
+    @Test fun artworkCacheSurvivesReauthenticationButSeparatesUsersAndSizes() {
+        val url = "https://music.example.com/rest/getCoverArt?u=anna&size=500&id=cover"
+        assertEquals(url, LocalServers.artworkKey("$url&s=one&t=two"))
+        assertEquals(url, LocalServers.artworkKey("$url&p=three"))
+        assertNotEquals(url, LocalServers.artworkKey(url.replace("anna", "boris")))
+        assertNotEquals(url, LocalServers.artworkKey(url.replace("500", "300")))
+    }
+
     @Test fun aDelayedOldHubRequestCannotAcquireTheNewServerCredentials() {
         val old = LocalServers.loginTarget("http://a.example:8080", "http://a.example:4533", "http://a.example:4533",
             "http://a.example:8080", null, "listener-a", "example-a")!!

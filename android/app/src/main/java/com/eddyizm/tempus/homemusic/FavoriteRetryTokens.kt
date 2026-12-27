@@ -12,14 +12,22 @@ object FavoriteRetryTokens {
     @JvmStatic
     fun remember(timestamp: Long, record: FavoriteRegistry.Record?) {
         if (!HubConfig.isEnabled() || record == null) return
-        prefs().edit().putString(timestamp.toString(), record.eventId).apply()
+        val account = CatalogFavorites.currentAccount() ?: return
+        prefs().edit().putString(timestamp.toString(), record.eventId).putString("owner:$timestamp", account).apply()
+    }
+
+    @JvmStatic
+    fun belongsToCurrentAccount(favorite: Favorite): Boolean {
+        if (!HubConfig.isEnabled()) return true
+        val account = CatalogFavorites.currentAccount() ?: return false
+        return prefs().getString("owner:${favorite.timestamp}", null) == account
     }
 
     @JvmStatic
     fun restore(favorite: Favorite): Boolean {
         if (!HubConfig.isEnabled()) return true
-        // Rows from older APKs did not retain ids. Retrying those is still no new taste signal.
-        val eventId = prefs().getString(favorite.timestamp.toString(), null) ?: "legacyfav:${favorite.timestamp}"
+        if (!belongsToCurrentAccount(favorite)) return false
+        val eventId = prefs().getString(favorite.timestamp.toString(), null) ?: return false
         val kind = when {
             favorite.songId != null -> FavoriteRegistry.Kind.SONG
             favorite.albumId != null -> FavoriteRegistry.Kind.ALBUM
@@ -30,6 +38,6 @@ object FavoriteRetryTokens {
 
     @JvmStatic
     fun forget(timestamp: Long) {
-        if (HubConfig.isEnabled()) prefs().edit().remove(timestamp.toString()).apply()
+        if (HubConfig.isEnabled()) prefs().edit().remove(timestamp.toString()).remove("owner:$timestamp").apply()
     }
 }

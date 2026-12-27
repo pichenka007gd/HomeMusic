@@ -25,6 +25,8 @@ hub/app/static/
 
 # local data
 .agent-work/
+/.wokr/
+/.work/
 data/
 /release/
 eval/screenshots/

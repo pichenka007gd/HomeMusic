@@ -235,7 +235,11 @@ class PlayEventStore(private val file: File) {
     @Synchronized
     fun compatibleHead(n: Int, typedFavorites: Boolean, compensationChains: Boolean = typedFavorites,
                        account: String? = null, checkpoints: Boolean = true): List<PlayEvent> =
-        load().asSequence().filter { it.rejected == null && it.supported(typedFavorites, compensationChains, checkpoints) && (it.account == null || it.account == account) }.take(n).toList()
+        load().asSequence().filter {
+            val favorite = it.kind == PlayEvent.LIKE || it.kind == PlayEvent.UNLIKE
+            it.rejected == null && it.supported(typedFavorites, compensationChains, checkpoints) &&
+                (it.account == account || it.account == null && !favorite)
+        }.take(n).toList()
 
     @Synchronized
     fun size(): Int = load().size

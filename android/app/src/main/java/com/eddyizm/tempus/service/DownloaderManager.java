@@ -19,12 +19,12 @@ import androidx.media3.exoplayer.offline.DownloadRequest;
 import androidx.media3.exoplayer.offline.DownloadService;
 
 import com.eddyizm.tempus.repository.DownloadRepository;
+import com.eddyizm.tempus.homemusic.LocalServers;
 import com.eddyizm.tempus.util.DownloadUtil;
 import com.eddyizm.tempus.util.MusicUtil;
 
 import java.io.IOException;
 import java.util.Arrays;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -38,15 +38,13 @@ public class DownloaderManager {
     private final DataSource.Factory dataSourceFactory;
     private final DownloadIndex downloadIndex;
 
-    private static HashMap<String, Download> downloads;
-    // Handed to the service and not yet finished, the map above only learns of a download once it completes.
+    private static final ConcurrentHashMap<String, Download> downloads = new ConcurrentHashMap<>();
     private static final Set<String> requested = ConcurrentHashMap.newKeySet();
 
     public DownloaderManager(Context context, DataSource.Factory dataSourceFactory, DownloadManager downloadManager) {
         this.context = context.getApplicationContext();
         this.dataSourceFactory = dataSourceFactory;
 
-        downloads = new HashMap<>();
         downloadIndex = downloadManager.getDownloadIndex();
 
         loadDownloads();
@@ -72,15 +70,15 @@ public class DownloaderManager {
     }
 
     public boolean isDownloaded(String mediaId) {
-        @Nullable Download download = downloads.get(mediaId);
-        return download != null && download.state != Download.STATE_FAILED;
+        Integer state = getDownloadState(mediaId);
+        return state != null && state == Download.STATE_COMPLETED;
     }
 
     /** HomeMusic: the state of the song's download ({@code Download.STATE_*}), null when there is none. */
     @Nullable
     public Integer getDownloadState(String mediaId) {
         @Nullable Download download = downloads.get(mediaId);
-        return download != null ? download.state : null;
+        return download != null && LocalServers.currentDownload(download.request.uri.toString()) ? download.state : null;
     }
 
     public boolean isDownloaded(MediaItem mediaItem) {
@@ -92,7 +90,9 @@ public class DownloaderManager {
     }
 
     public boolean isRequested(String mediaId) {
-        return requested.contains(mediaId);
+        Download download = downloads.get(mediaId);
+        return requested.contains(mediaId) || (download != null && (download.state == Download.STATE_QUEUED
+                || download.state == Download.STATE_DOWNLOADING || download.state == Download.STATE_RESTARTING));
     }
 
     public boolean download(MediaItem mediaItem, com.eddyizm.tempus.model.Download download) {
@@ -105,6 +105,7 @@ public class DownloaderManager {
         // Marked before the send so a completion racing this call cannot leave the id behind.
         DownloadRequest request = buildDownloadRequest(mediaItem, automatic);
         requested.add(mediaItem.mediaId);
+        downloads.computeIfPresent(mediaItem.mediaId, (key, old) -> old.state == Download.STATE_FAILED ? null : old);
         try {
             DownloadService.sendAddDownload(context, DownloaderService.class, request, false);
         } catch (IllegalStateException e) {
@@ -163,18 +164,16 @@ public class DownloaderManager {
     }
 
     public static void updateRequestDownload(Download download) {
-        updateDatabase(download.request.id);
         downloads.put(download.request.id, download);
-        requested.remove(download.request.id);
+        if (download.state == Download.STATE_COMPLETED) updateDatabase(download.request.id);
+        if (download.state == Download.STATE_COMPLETED || download.state == Download.STATE_FAILED) {
+            requested.remove(download.request.id);
+        }
     }
 
     public static void removeRequestDownload(Download download) {
         deleteDatabase(download.request.id);
         downloads.remove(download.request.id);
-        requested.remove(download.request.id);
-    }
-
-    public static void forgetRequest(Download download) {
         requested.remove(download.request.id);
     }
 

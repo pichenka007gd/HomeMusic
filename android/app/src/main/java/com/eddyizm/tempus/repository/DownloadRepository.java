@@ -1,6 +1,8 @@
 package com.eddyizm.tempus.repository;
 
 import androidx.lifecycle.LiveData;
+import androidx.lifecycle.Transformations;
+import com.eddyizm.tempus.homemusic.LocalServers;
 
 import com.eddyizm.tempus.database.AppDatabase;
 import com.eddyizm.tempus.database.dao.DownloadDao;
@@ -15,7 +17,15 @@ public class DownloadRepository {
     private final DownloadDao downloadDao = AppDatabase.getInstance().downloadDao();
 
     public LiveData<List<Download>> getLiveDownload() {
-        return downloadDao.getAll();
+        return Transformations.map(downloadDao.getAll(), DownloadRepository::currentDownloads);
+    }
+
+    public static List<Download> currentDownloads(List<Download> downloads) {
+        List<Download> result = new ArrayList<>();
+        for (Download d : downloads) {
+            if (LocalServers.currentDownload(d.getDownloadUri())) result.add(d);
+        }
+        return result;
     }
 
     public List<Download> getAllDownloads() {
@@ -46,7 +56,7 @@ public class DownloadRepository {
             e.printStackTrace();
         }
 
-        return download;
+        return download != null && LocalServers.currentDownload(download.getDownloadUri()) ? download : null;
     }
 
     private static class GetAllDownloadsThreadSafe implements Runnable {
@@ -59,7 +69,7 @@ public class DownloadRepository {
 
         @Override
         public void run() {
-            downloads = downloadDao.getAllSync();
+            downloads = currentDownloads(downloadDao.getAllSync());
         }
 
         public List<Download> getDownloads() {

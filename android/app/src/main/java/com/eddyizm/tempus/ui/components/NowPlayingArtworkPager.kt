@@ -185,7 +185,6 @@ private fun SongArtwork(
             return@DisposableEffect onDispose {}
         }
 
-        val url = CustomGlideRequest.createUrl(coverArtId, Preferences.getImageSize())
         val target = object : CustomTarget<Bitmap>() {
             override fun onResourceReady(resource: Bitmap, transition: Transition<in Bitmap>?) {
                 bitmap = resource
@@ -196,11 +195,7 @@ private fun SongArtwork(
             }
         }
 
-        Glide.with(appContext)
-            .asBitmap()
-            .load(url)
-            .diskCacheStrategy(CustomGlideRequest.DEFAULT_DISK_CACHE_STRATEGY)
-            .into(target)
+        CustomGlideRequest.loadAlbumArtBitmap(appContext, coverArtId, Preferences.getImageSize(), target)
 
         onDispose {
             Glide.with(appContext).clear(target)

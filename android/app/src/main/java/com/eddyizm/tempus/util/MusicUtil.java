@@ -75,7 +75,6 @@ public class MusicUtil {
 
         uri.append("&id=").append(id);
 
-        Log.d(TAG, "getStreamUri: " + uri);
 
         return Uri.parse(uri.toString());
     }
@@ -117,7 +116,7 @@ public class MusicUtil {
 
         Download download = new DownloadRepository().getDownload(id);
 
-        if (download == null || download.getDownloadUri().isEmpty()) {
+        if (download == null || download.getDownloadUri() == null || download.getDownloadUri().isEmpty()) {
             Map<String, String> params = App.getSubsonicClientInstance(false).getParams();
 
             uri.append(App.getSubsonicClientInstance(false).getUrl());
@@ -141,7 +140,6 @@ public class MusicUtil {
             uri.append(download.getDownloadUri());
         }
 
-        Log.d(TAG, "getDownloadUri: " + uri);
 
         return Uri.parse(uri.toString());
     }
@@ -174,7 +172,6 @@ public class MusicUtil {
 
         uri.append("&id=").append(id);
 
-        Log.d(TAG, "getTranscodedDownloadUri: " + uri);
 
         return Uri.parse(uri.toString());
     }
