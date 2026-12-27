@@ -102,7 +102,7 @@ public class ContinueListeningAdapter extends RecyclerView.Adapter<ContinueListe
                     playSingle(resumePoint);
                     return;
                 }
-                int index = 0;
+                int index = -1;
                 long position = 0;
                 for (int i = 0; i < tracks.size(); i++) {
                     if (resumePoint.getId().equals(tracks.get(i).getId())) {
@@ -112,7 +112,8 @@ public class ContinueListeningAdapter extends RecyclerView.Adapter<ContinueListe
                         break;
                     }
                 }
-                MediaManager.startQueue(mediaBrowserListenableFuture, tracks, index, position);
+                if (index < 0) playSingle(resumePoint);
+                else MediaManager.startQueue(mediaBrowserListenableFuture, tracks, index, position);
             });
         }
 

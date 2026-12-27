@@ -172,6 +172,9 @@ public class DownloaderManager {
     }
 
     public static void removeRequestDownload(Download download) {
+        if (LocalServers.currentDownload(download.request.uri.toString())) {
+            com.eddyizm.tempus.homemusic.FlacOffline.remove(download.request.id);
+        }
         deleteDatabase(download.request.id);
         downloads.remove(download.request.id);
         requested.remove(download.request.id);
@@ -179,6 +182,19 @@ public class DownloaderManager {
 
     private static DownloadRepository getDownloadRepository() {
         return new DownloadRepository();
+    }
+
+    public long storedBytes() {
+        long total = 0;
+        for (Download d : downloads.values()) {
+            if (LocalServers.currentDownload(d.request.uri.toString())) total += d.getBytesDownloaded();
+        }
+        return total;
+    }
+
+    public boolean automatic(String id) {
+        Download d = downloads.get(id);
+        return d != null && isAutomatic(d.request.data) && LocalServers.currentDownload(d.request.uri.toString());
     }
 
     private static void insertDatabase(com.eddyizm.tempus.model.Download download) {

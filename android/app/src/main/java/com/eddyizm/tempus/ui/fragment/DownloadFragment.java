@@ -186,6 +186,10 @@ public class DownloadFragment extends Fragment implements ClickCallback {
             @Override
             public void handleOnBackPressed() {
                 // the search is a layer above the current level: back clears it first
+                if (requireActivity() instanceof com.eddyizm.tempus.ui.activity.MainActivity main && main.isBottomSheetExpanded()) {
+                    main.collapseBottomSheetDelayed();
+                    return;
+                }
                 if (bind != null && bind.downloadSearchView.getText() != null && bind.downloadSearchView.getText().length() > 0) {
                     bind.downloadSearchView.setText("");
                     android.view.inputmethod.InputMethodManager imm = (android.view.inputmethod.InputMethodManager)

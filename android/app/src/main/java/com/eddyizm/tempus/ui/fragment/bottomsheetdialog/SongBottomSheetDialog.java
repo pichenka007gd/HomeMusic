@@ -374,7 +374,18 @@ public class SongBottomSheetDialog extends BottomSheetDialogFragment implements 
             }
         }));
 
-        share.setVisibility(Preferences.isSharingEnabled() ? View.VISIBLE : View.GONE);
+        if (com.eddyizm.tempus.homemusic.HubConfig.isEnabled() && !HubTracks.isHub(song.getId())
+                && !com.eddyizm.tempus.homemusic.HubConfig.remoteUrl().isEmpty()) {
+            share.setVisibility(View.VISIBLE);
+            share.setText("Поделиться треком");
+            share.setOnClickListener(v -> {
+                String url = com.eddyizm.tempus.homemusic.HubConfig.remoteUrl() + "/t/" + android.net.Uri.encode(song.getId());
+                android.content.Intent send = new android.content.Intent(android.content.Intent.ACTION_SEND).setType("text/plain")
+                        .putExtra(android.content.Intent.EXTRA_TEXT, song.getArtist() + " — " + song.getTitle() + "\n" + url);
+                startActivity(android.content.Intent.createChooser(send, null));
+                dismissBottomSheet();
+            });
+        } else share.setVisibility(Preferences.isSharingEnabled() ? View.VISIBLE : View.GONE);
 
         HubTracks.adaptSheet(view, song, this::dismissBottomSheet);
     }

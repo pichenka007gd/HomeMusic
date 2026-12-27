@@ -290,12 +290,12 @@ async def open_media(ref: str, range_header: str | None, *, ahead: bool = False,
     played tracks. `quality` "mobile": the light variant when the file is heavy (`app.light`). A pick none of whose
     files opens is replaced by a new one (once)."""
     c = await choose(ref, background=ahead, full_only=full_only)
-    lite = quality == MOBILE
+    lite = quality in (MOBILE, "standard")
     for retry in (False, True):
         if c.kind == "library":
             assert c.path is not None
             media = Media(c, path=c.path, media_type=LOCAL_MEDIA_TYPES.get(c.path.suffix.lower()))
-            return await _lighten(c, media, c.path, _library_ident(c.path), ahead) if lite else media
+            return await _lighten(c, media, c.path, _library_ident(c.path), ahead or quality == "standard") if lite else media
         if (c.local is not None and c.local.is_file()) or _downloads_only(c):
             await _predownload(c)
             _heard(c)

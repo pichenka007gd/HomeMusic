@@ -9,7 +9,7 @@ import logging
 import re
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import RedirectResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -25,6 +25,22 @@ from app.services import svc
 
 log = logging.getLogger(__name__)
 router = APIRouter(tags=["system"])
+
+
+@router.get("/.well-known/assetlinks.json")
+async def android_links(request: Request):
+    if request.url.hostname not in {"music.pichenka007gd.ru", "hub.pichenka007gd.ru"}:
+        return []
+    return [{"relation": ["delegate_permission/common.handle_all_urls"], "target": {
+        "namespace": "android_app", "package_name": "com.pichenka007gd.homemusic",
+        "sha256_cert_fingerprints": ["32:BC:D9:16:82:FF:2C:35:EC:E3:6E:89:B6:B6:72:2B:5C:DB:67:4D:4B:AF:65:E3:ED:AD:D9:42:5F:A5:3E:BF"]}}]
+
+
+@router.get("/t/{song_id}")
+async def shared_song(song_id: str):
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,61}", song_id):
+        raise HTTPException(404)
+    return RedirectResponse(f"/#/lib/song/{song_id}")
 
 
 async def _navidrome_ok() -> bool:

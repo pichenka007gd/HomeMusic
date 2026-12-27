@@ -18,6 +18,13 @@ import { canWave, seedKey, startWave, useWave } from '../lib/wave';
 
 // --- pieces ------------------------------------------------------------------------------------------------
 
+export function SharedSongPage({ id }: { id: string }) {
+  const res = useAsync((signal) => api.ndSong(id, signal), [id]);
+  return <><PageHeader title="Трек" back="/home" />
+    {res.loading ? <Spinner /> : res.data ? <SongList tracks={[res.data]} /> :
+      <ErrorState text={res.error ?? 'Трек не найден'} onRetry={() => res.reload()} />}</>;
+}
+
 export function NdAlbumCard({ album, showArtist = true }: { album: NdAlbumOut; showArtist?: boolean }) {
   return (
     <Link to={`/lib/album/${enc(album.id)}`} className="block min-w-0">

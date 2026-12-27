@@ -370,6 +370,7 @@ export const api = {
   // the Navidrome library (a browser shows it; the app has it natively)
   ndHome: (signal?: AbortSignal) => request<NdHomeOut>('GET', '/api/nd/home', { signal }),
   ndLiked: (signal?: AbortSignal) => request<NdLikedOut>('GET', '/api/nd/liked', { signal }),
+  ndSong: (id: string, signal?: AbortSignal) => request<import('./types').NdSongOut>('GET', `/api/nd/songs/${enc(id)}`, { signal }),
   ndArtists: (signal?: AbortSignal) => cachedGet<NdArtistOut[]>('/api/nd/artists', signal),
   ndArtist: (id: string, signal?: AbortSignal) => request<NdArtistPageOut>('GET', `/api/nd/artists/${enc(id)}`, { signal }),
   ndAlbum: (id: string, signal?: AbortSignal) => request<NdAlbumOut>('GET', `/api/nd/albums/${enc(id)}`, { signal }),
@@ -422,6 +423,6 @@ export const libraryCoverUrl = (albumId: number, size = 300, bust?: string | num
   withQuery(`/api/library/albums/${albumId}/cover`, { size, v: bust });
 
 /** Audio of a catalog track for `<audio src>`; the Hub picks the file on the first request if needed. */
-export const listenStreamUrl = (ref: string) => withQuery('/api/listen/stream', { ref });
+export const listenStreamUrl = (ref: string) => withQuery('/api/listen/stream', { ref, q: 'standard' });
 
 export const uploadCoverUrl = (uploadId: number) => `/api/uploads/${uploadId}/cover`;

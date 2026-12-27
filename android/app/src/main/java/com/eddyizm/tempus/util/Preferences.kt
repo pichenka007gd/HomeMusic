@@ -147,7 +147,7 @@ object Preferences {
      * saved positions. Each entry also carries enough metadata to render a "Continue listening"
      * overview without server lookups.
      */
-    private const val RESUME_POINTS = "resume_points"
+    private val RESUME_POINTS: String get() = if (com.eddyizm.tempus.BuildConfig.HOMEMUSIC) "resume_points:${getServerId()}" else "resume_points"
 
     // Hard cap on stored resume points. Ours is a single prefs string that every read re-parses
     // and every write re-serializes, so without a cap it grew to thousands of entries / multiple

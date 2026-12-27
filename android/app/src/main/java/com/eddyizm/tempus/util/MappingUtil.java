@@ -517,6 +517,8 @@ public class MappingUtil {
     private static Uri getUri(Child media, Download downloaded) {
         Uri hub = HubTracks.streamUri(media);
         if (hub != null) return hub;
+        Uri flac = downloaded == null ? null : com.eddyizm.tempus.homemusic.FlacOffline.local(media.getId());
+        if (flac != null) return flac;
 
         String localUri = downloaded == null ? null : downloaded.getDownloadUri();
         if (localUri != null && !localUri.isEmpty()) {

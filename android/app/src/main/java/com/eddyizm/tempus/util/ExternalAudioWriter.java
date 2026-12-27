@@ -238,7 +238,8 @@ public class ExternalAudioWriter {
                 } else if (remoteLength <= 0 && recordedSize != null && localLength == recordedSize) {
                     matches = true;
                 }
-                if (matches) {
+                Download known = new DownloadRepository().getDownload(child.getId());
+                if (matches && known != null && existingFile.getUri().toString().equals(known.getDownloadUri())) {
                     ExternalDownloadMetadataStore.recordSize(metadataKey, localLength);
                     recordDownload(child, existingFile.getUri(), playlistId, playlistName);
                     ExternalAudioReader.refreshCacheAsync();
@@ -246,8 +247,7 @@ public class ExternalAudioWriter {
                     progress.onSkipped(context);
                     return;
                 } else {
-                    existingFile.delete();
-                    ExternalDownloadMetadataStore.remove(metadataKey);
+                    fileName = sanitized + " (" + java.util.UUID.randomUUID().toString().substring(0, 8) + ")." + extension;
                 }
             }
 

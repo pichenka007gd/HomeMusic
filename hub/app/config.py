@@ -144,7 +144,7 @@ class AppConfig(BaseModel):
     """Contents of config.yaml."""
 
     # the mobile copy's Opus bitrate; a source at or below it is served as it is
-    light_kbps: int = Field(default=160, ge=64, le=320)
+    light_kbps: int = Field(default=320, ge=64, le=320)
     sources: SourcesCfg = SourcesCfg()
     hitmoz: HitmozCfg = HitmozCfg()
     hitmos_fm: HitmosFmCfg = HitmosFmCfg()

@@ -215,6 +215,14 @@ async def library_albums(request: Request, offset: int = Query(0, ge=0, le=10000
     return [_public_item(album_out(a)) for a in albums]
 
 
+@router.get("/library/song/{song_id}")
+async def library_song(request: Request, song_id: str):
+    song = await _catalog_call(request, lambda nd: nd.get_song(song_id))
+    if song.get("id") != song_id:
+        raise HTTPException(404, "Трек не найден")
+    return GuestTrack(ref=f"nd:{song_id}", title=song.get("title") or "", artist=song.get("artist") or "")
+
+
 @router.get("/library/album/{album_id}")
 async def library_album(request: Request, album_id: str):
     album = await _catalog_call(request, lambda nd: nd.get_album(album_id))
@@ -289,7 +297,7 @@ async def search(request: Request, q: str = Query(min_length=2, max_length=120))
 async def audio(request: Request, ref: str = Query(pattern=REF), download: bool = False):
     await _allow(request, "download" if download else "play")
     try:
-        media = await listen.playback_media(ref, request.headers.get("range"), full_only=download)
+        media = await listen.playback_media(ref, request.headers.get("range"), quality="standard", full_only=download)
     except listen.ListenError as exc:
         raise HTTPException(exc.status, str(exc)) from exc
     headers = {"cache-control": "no-store"}

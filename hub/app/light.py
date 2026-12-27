@@ -1,8 +1,7 @@
 """The light variant of a track's audio for a metered network (`GET /api/listen/stream?q=mobile`).
 
-A file above the configured `light_kbps` (mp3 320, flac, heavy aac) is re-encoded by ffmpeg to Ogg Opus at that
-bitrate (VBR). A file at or below it is served as it is: encoding lossy audio again only costs quality, and the file
-is light already.
+Only verified lossless audio is encoded to Opus. A high reported bitrate can include a large cover and is never
+evidence that a file is lossless.
 
 Copies live on disk under staging (`LIGHT_DIR`), a file per source (named by a hash of what identifies the source
 bytes), served like any file: with Content-Length and Range, so the phone can seek and cache. They are made ahead of
@@ -63,7 +62,7 @@ def key_of(ident: str) -> str:
     """The copy's name: `ident` says which bytes the source is (a library file: path, size, mtime; a server copy:
     its ref and file), and the target bitrate says how they are encoded: a copy made for another setting is not
     this copy."""
-    return hashlib.sha1(f"{ident}|{target_kbps()}".encode()).hexdigest()[:24]
+    return hashlib.sha1(f"lossless-v1|{ident}|{target_kbps()}".encode()).hexdigest()[:24]
 
 
 def copy_path(key: str) -> Path:
@@ -81,11 +80,11 @@ def is_heavy(kbps: int | None) -> bool:
 
 async def bitrate(src: Path, key: str, hint: int | None = None) -> int | None:
     """The source's audio bitrate: the known one (the library's), else probed once. None: unreadable."""
-    if hint:
-        _kbps[key] = hint
-    elif key not in _kbps:
+    if key not in _kbps:
         try:
-            _kbps[key] = (await probe(src)).bitrate_kbps
+            info = await probe(src)
+            lossless = info.codec in {"flac", "alac", "ape"} or (info.codec or "").startswith("pcm_")
+            _kbps[key] = (info.bitrate_kbps or hint) if lossless else None
         except ProbeError as e:
             log.info("light %s: not probed: %s", src.name, e)
             _kbps[key] = None

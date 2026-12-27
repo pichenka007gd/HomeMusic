@@ -17,16 +17,16 @@ import java.net.URLEncoder
  * was not ready and the original came instead: it is dropped from the cache entry of the light variant ([PENDING]).
  */
 object HubLight {
-    const val QUALITY = "mobile"
+    const val QUALITY = "standard"
 
     /** Appended to the cache key of a light stream (the key is also what the HTTP source is told: `DataSpec.key`). */
-    const val KEY_SUFFIX = "|mobile"
+    const val KEY_SUFFIX = "|standard-v1"
 
     const val VARIANT_HEADER = "X-HomeMusic-Variant"
     const val PENDING = "original-pending"
 
     /** The Opus copy plays at about this rate: the head of the next track for the precache is sized by it. */
-    const val LIGHT_KBPS = 160
+    const val LIGHT_KBPS = 320
 
     /** A bad copy of the cache entry is dropped this long after its stream closed (the cache writer finishes first). */
     const val EVICT_DELAY_MS = 4_000L
@@ -78,8 +78,8 @@ object HubLight {
         }
         if (uri.scheme != "http" && uri.scheme != "https") return null
         val last = uri.path?.substringAfterLast('/') ?: return null
-        if (last != "stream" && last != "stream.view") return null
         val query = query(uri.rawQuery)
+        if (last != "stream" && last != "stream.view" && !(last == "download" && query["hmStandard"] == "1")) return null
         if (!QueueLoading.untranscoded(query["format"], query["maxBitRate"])) return null
         if ((query["timeOffset"] ?: "0") != "0") return null
         return query["id"]?.takeIf { it.isNotBlank() }

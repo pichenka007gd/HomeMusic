@@ -6,19 +6,24 @@ has these as native screens (Tempus); the PWA in a plain browser shows them from
 from __future__ import annotations
 
 import asyncio
+import json
+import re
 from datetime import datetime
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query
-from fastapi.responses import Response
+from fastapi.responses import FileResponse, Response
+from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.schemas import NdAlbumOut, NdArtistOut, NdArtistPageOut, NdHomeOut, NdLikedOut, NdSongOut
 from app.auth import current_user, user_navidrome
 from app.db import get_session
+from app.config import get_settings
 from app.library import cover_cache
+from app.library.flac_upgrade import liked_tracks
 from app.library.navidrome import NavidromeClient, SubsonicError
 from app.mixes.resolve import library_track
 from app.models import CatalogCache, ImportItem, Track, User
@@ -153,6 +158,99 @@ async def artist(artist_id: str, user: User = Depends(current_user)):
     albums_ = sorted(a.get("album") or [], key=lambda x: (not x.get("year"), -(x.get("year") or 0),
                                                           (x.get("name") or x.get("title") or "").casefold(), x.get("id") or ""))
     return NdArtistPageOut(artist=artist_out(a), albums=[album_out(x) for x in albums_])
+
+
+@router.get("/songs/{song_id}", response_model=NdSongOut)
+async def shared_track(song_id: str, user: User = Depends(current_user), s: AsyncSession = Depends(get_session, scope="function")):
+    song = await nd_call(user, lambda nd: nd.get_song(song_id))
+    if song.get("id") != song_id:
+        raise HTTPException(404, "Трек не найден")
+    return (await songs_out(s, [song]))[0]
+
+
+class SharedLink(BaseModel):
+    url: str = Field(max_length=2048)
+
+
+@router.post("/resolve-link")
+async def resolve_link(body: SharedLink, user: User = Depends(current_user), s: AsyncSession = Depends(get_session, scope="function")):
+    from app.ai.links import UnsupportedLink, extract_from_link
+    from app.matching.normalize import fingerprint
+
+    try:
+        p = urlsplit(body.url)
+        if p.scheme not in {"http", "https"} or p.username or p.password or p.port not in {None, 80, 443}:
+            raise UnsupportedLink()
+        if p.hostname == "hub.pichenka007gd.ru" and re.fullmatch(r"/share/[A-Za-z0-9_-]{1,64}", p.path):
+            async with httpx.AsyncClient(timeout=10) as client:
+                response = await client.get(get_settings().navidrome_url.rstrip('/') + p.path)
+                response.raise_for_status()
+            raw = response.text.partition('window.__SHARE_INFO__ = ')[2]
+            tracks = json.loads(json.JSONDecoder().raw_decode(raw)[0])["tracks"]
+            if len(tracks) == 1:
+                return {"id": tracks[0]["id"]}
+            raise UnsupportedLink("Ссылка содержит несколько треков")
+        if p.hostname in {"soundcloud.com", "www.soundcloud.com", "m.soundcloud.com", "on.soundcloud.com"}:
+            if not re.fullmatch(r"/[A-Za-z0-9_-]+(?:/[A-Za-z0-9_-]+){0,2}/?", p.path):
+                raise UnsupportedLink()
+            async with httpx.AsyncClient(timeout=10) as client:
+                response = await client.get("https://soundcloud.com/oembed", params={"format": "json", "url": body.url})
+                response.raise_for_status()
+            title, _, artist = response.json()["title"].rpartition(" by ")
+            if not title:
+                title, artist = artist, ""
+        else:
+            result = await extract_from_link(body.url)
+            if not result.items:
+                raise UnsupportedLink()
+            if len(result.items) > 1:
+                return {"query": result.items[0].album_raw or result.items[0].artist_raw or result.items[0].title_raw}
+            artist, title = result.items[0].artist_raw, result.items[0].title_raw
+    except (UnsupportedLink, httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
+        raise HTTPException(422, "Не удалось прочитать музыкальную ссылку") from exc
+    ids = list(await s.scalars(select(Track.nd_song_id).where(Track.fingerprint == fingerprint(artist, title),
+                                                          Track.nd_song_id.is_not(None)).limit(2)))
+    return {"id": ids[0]} if len(ids) == 1 else {"query": f"{artist} {title}".strip()[:120]}
+
+
+class OfflineSongs(BaseModel):
+    ids: list[str] = Field(max_length=500)
+
+
+def _flac_source(t):
+    from app.library.importer import library_abs
+
+    if t.codec == 'flac':
+        path = library_abs(t.path)
+        if path.is_file() and path.suffix.lower() == '.flac' and path.resolve().is_relative_to(get_settings().library_dir.resolve()):
+            return path
+    return None
+
+
+def _versions(tracks):
+    result = {}
+    for t in tracks:
+        if path := _flac_source(t):
+            stat = path.stat()
+            result[t.nd_song_id] = f'{stat.st_size}-{stat.st_mtime_ns}'
+    return result
+
+
+@router.post('/flac')
+async def flac_updates(body: OfflineSongs, user: User = Depends(current_user), s: AsyncSession = Depends(get_session, scope='function')):
+    return await asyncio.to_thread(_versions, await liked_tracks(s, user.id, body.ids))
+
+
+@router.get('/flac/{song_id}')
+async def flac_file(song_id: str, version: str, user: User = Depends(current_user), s: AsyncSession = Depends(get_session, scope='function')):
+    tracks = await liked_tracks(s, user.id, [song_id])
+    path = await asyncio.to_thread(_flac_source, tracks[0]) if tracks else None
+    if not path:
+        raise HTTPException(404, 'Нет FLAC для этого лайка')
+    stat = path.stat()
+    if version != f'{stat.st_size}-{stat.st_mtime_ns}':
+        raise HTTPException(409, 'Файл обновился')
+    return FileResponse(path, media_type='audio/flac', headers={'Cache-Control': 'private, no-store'})
 
 
 @router.get("/liked", response_model=NdLikedOut)

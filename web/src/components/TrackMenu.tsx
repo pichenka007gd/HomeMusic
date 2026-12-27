@@ -5,6 +5,7 @@ import { setDisliked, useDisliked, type DislikeTarget } from '../lib/dislikes';
 import { STANDALONE } from '../lib/embedded';
 import { addToQueue, next, playNext, stopListening, useListen, type ListenTrack } from '../lib/listen';
 import { canPlayAll } from '../lib/player';
+import { shareText } from '../lib/share';
 import { enc, navigate } from '../lib/router';
 import { attempt } from '../lib/ui';
 import { artistSeed, canWave, startWave, trackSeed } from '../lib/wave';
@@ -139,6 +140,10 @@ function TrackMenu({ track, extra, inPlayer, onClose }: { track: MenuTrack; extr
             />
           </>
         )}
+        {track.nd_song_id && <MenuItem icon="send" label="Поделиться треком" onClick={() => {
+          void shareText(`${track.artist} — ${track.title}\n${location.origin}/t/${encodeURIComponent(track.nd_song_id!)}`);
+          onClose();
+        }} />}
         {(track.nd_song_id || track.ref) && (
           <MenuItem
             icon="playlist"

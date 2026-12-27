@@ -20,7 +20,7 @@ class HubLightTest {
         assertFalse(HubLight.asked(HubLight.key(full, false), previous, economy = true))
         assertEquals("https://hub.test/api/listen/stream?ref=dz%3A1&full=1",
             HubLight.streamUrl("https://hub.test", "dz:1", light = false, fullOnly = true))
-        assertEquals("https://hub.test/api/listen/stream?ref=dz%3A1&q=mobile&full=1",
+        assertEquals("https://hub.test/api/listen/stream?ref=dz%3A1&q=standard&full=1",
             HubLight.streamUrl("https://hub.test", "dz:1", light = true, fullOnly = true))
     }
 
@@ -28,7 +28,7 @@ class HubLightTest {
     fun theLightVariantIsAnotherCacheEntry() {
         val original = "homemusic-hub://listen?ref=dz:3135556"
         assertEquals(original, HubLight.key(original, light = false))
-        assertEquals("$original|mobile", HubLight.key(original, light = true))
+        assertEquals("$original|standard-v1", HubLight.key(original, light = true))
         assertNotEquals(HubLight.key(original, false), HubLight.key(original, true))
         assertFalse(HubLight.isLightKey(original))
         assertTrue(HubLight.isLightKey(HubLight.key(original, true)))
@@ -41,7 +41,7 @@ class HubLightTest {
     fun theHttpSourceFollowsTheCacheKeyOfItsRequest() {
         val address = "$navidrome&id=abc123"
         // the key of the streaming cache says it, whatever the network is now (it may have changed since the key was made)
-        assertTrue(HubLight.asked("srv|abc123|0|raw|0|mobile", address, economy = false))
+        assertTrue(HubLight.asked("srv|abc123|0|raw|0|standard-v1", address, economy = false))
         assertFalse(HubLight.asked("srv|abc123|0|raw|0", address, economy = true))
         // no cache key, or the address itself (the download cache's default): the network decides
         assertTrue(HubLight.asked(null, address, economy = true))
@@ -64,7 +64,7 @@ class HubLightTest {
     @Test
     fun theHubAddressAsksForTheLightVariantWithQ() {
         assertEquals(
-            "https://hub.example.com/api/listen/stream?ref=dz%3A3135556&q=mobile",
+            "https://hub.example.com/api/listen/stream?ref=dz%3A3135556&q=standard",
             HubLight.streamUrl("https://hub.example.com", "dz:3135556", light = true),
         )
         // without q the Hub answers as it always did (older Hubs know no q either)
@@ -73,7 +73,7 @@ class HubLightTest {
             HubLight.streamUrl("https://hub.example.com", "dz:3135556", light = false),
         )
         assertEquals(
-            "http://192.0.2.5:8080/api/listen/stream?ref=nd%3Aabc123&q=mobile",
+            "http://192.0.2.5:8080/api/listen/stream?ref=nd%3Aabc123&q=standard",
             HubLight.streamUrl("http://192.0.2.5:8080", HubLight.libraryRef("abc123"), light = true),
         )
     }
@@ -97,6 +97,7 @@ class HubLightTest {
         assertEquals("abc123", HubLight.libraryId("$navidrome&timeOffset=0&id=abc123"))
         // a download for «Скачанное» is the original
         assertNull(HubLight.libraryId("https://music.example.com/rest/download?u=r&id=abc123"))
+        assertEquals("abc123", HubLight.libraryId("https://music.example.com/rest/download?u=r&id=abc123&hmStandard=1"))
         assertNull(HubLight.libraryId("$navidrome"))
         assertNull(HubLight.libraryId("homemusic-hub://listen?ref=dz:1"))
         assertNull(HubLight.libraryId("file:///storage/a.mp3"))
@@ -116,11 +117,10 @@ class HubLightTest {
     @Test
     fun aHeadOfTheLightVariantIsSizedByItsOwnRate() {
         assertEquals(320, HubLight.headKbps(320, light = false))
-        assertEquals(160, HubLight.headKbps(320, light = true))
-        assertEquals(160, HubLight.headKbps(0, light = true)) // the song does not say
+        assertEquals(320, HubLight.headKbps(320, light = true))
+        assertEquals(320, HubLight.headKbps(0, light = true))
         assertEquals(128, HubLight.headKbps(128, light = true)) // lighter than the copy: as it is
-        // so the head of a light stream is half the bytes of the heavy one
-        val heavy = QueueLoading.headBytes(HubLight.headKbps(320, false), economy = true)
+        val heavy = QueueLoading.headBytes(HubLight.headKbps(900, false), economy = true)
         val light = QueueLoading.headBytes(HubLight.headKbps(320, true), economy = true)
         assertTrue(light < heavy)
     }

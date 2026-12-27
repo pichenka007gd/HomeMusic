@@ -22,12 +22,12 @@ needs_ffmpeg = pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg
 
 @pytest.fixture
 def fake_encoder(monkeypatch):
-    """No ffmpeg: a bitrate by the file name ("heavy" is 320 kbps, the rest 141) and an "encode" that keeps half
+    """No ffmpeg: a fake lossless source for "heavy" and an "encode" that keeps half
     of the bytes. `gate` holds the encodes, `running` counts those in progress."""
     st = SimpleNamespace(gate=None, running=0, peak=0, calls=[])
 
     async def fake_probe(path, timeout=60):
-        return SimpleNamespace(bitrate_kbps=320 if "heavy" in str(path) else 141)
+        return SimpleNamespace(codec="flac" if "heavy" in str(path) else "opus", bitrate_kbps=900 if "heavy" in str(path) else 141)
 
     async def fake_ffmpeg(src, out):
         st.calls.append(src)
@@ -68,10 +68,10 @@ def test_variant_is_chosen_by_the_bitrate():
     assert not light.is_heavy(None)  # unreadable: nothing to re-encode
 
 
-def test_ffmpeg_makes_opus_160_without_tags():
-    args = light.ffmpeg_args(Path("in.mp3"), Path("out.opus"))
+def test_ffmpeg_makes_opus_320_without_tags():
+    args = light.ffmpeg_args(Path("in.flac"), Path("out.opus"))
     joined = " ".join(args)
-    assert "-c:a libopus -b:a 160k -vbr on" in joined and "-map_metadata -1" in joined and "-vn" in args
+    assert "-c:a libopus -b:a 320k -vbr on" in joined and "-map_metadata -1" in joined and "-vn" in args
     assert "+bitexact" in joined and args[-1] == "out.opus"
 
 
@@ -234,7 +234,7 @@ async def test_catalog_track_is_lightened_from_its_server_copy(env, fake_encoder
     await search_files(c)
     # the source says heavy: the probe of the server copy is by its path, which has no "heavy" in it
     async def probe(path, timeout=60):
-        return SimpleNamespace(bitrate_kbps=320)
+        return SimpleNamespace(codec="flac", bitrate_kbps=900)
 
     monkeypatch.setattr(light, "probe", probe)
     r = await c.get("/api/listen/stream", params={"ref": "file:hitmoz:1", "q": "mobile"})
@@ -254,7 +254,7 @@ async def test_catalog_track_that_is_light_already_is_served_as_it_is(env, fake_
     await search_files(c)
 
     async def probe(path, timeout=60):
-        return SimpleNamespace(bitrate_kbps=128)  # a YouTube m4a
+        return SimpleNamespace(codec="aac", bitrate_kbps=128)
 
     monkeypatch.setattr(light, "probe", probe)
     r = await c.get("/api/listen/stream", params={"ref": "file:hitmoz:1", "q": "mobile"}, headers={"Range": "bytes=5-9"})
@@ -275,7 +275,7 @@ async def test_catalog_track_whose_copy_is_slow_plays_the_original_and_the_copy_
     await search_files(c)
 
     async def probe(path, timeout=60):
-        return SimpleNamespace(bitrate_kbps=320)
+        return SimpleNamespace(codec="flac", bitrate_kbps=900)
 
     monkeypatch.setattr(light, "probe", probe)
     monkeypatch.setattr(light, "WAIT_S", 0.05)
@@ -321,11 +321,13 @@ def make_audio(path: Path, codec: str, kbps: int, seconds: int = 12) -> None:
 
 
 @needs_ffmpeg
-async def test_real_ffmpeg_halves_a_320_mp3_and_the_copy_is_reproducible(env):
+async def test_real_ffmpeg_preserves_mp3_and_encodes_flac_reproducibly(env):
     c = env["client"]
-    f = env["music"] / "library" / "Artist" / "Album" / "heavy.mp3"
+    f = env["music"] / "library" / "Artist" / "Album" / "heavy.flac"
     f.parent.mkdir(parents=True)
-    make_audio(f, "libmp3lame", 320)
+    mp3 = f.with_suffix(".mp3")
+    make_audio(mp3, "libmp3lame", 320)
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "anoisesrc=duration=12:seed=9", "-ac", "2", "-c:a", "flac", str(f)], check=True)
     plain = env["music"] / "library" / "Artist" / "Album" / "plain.opus"
     make_audio(plain, "libopus", 128)
     from app.db import session_scope
@@ -333,7 +335,7 @@ async def test_real_ffmpeg_halves_a_320_mp3_and_the_copy_is_reproducible(env):
     from app.models import Track
 
     async with session_scope() as s:
-        for uid, p in (("a", f), ("b", plain)):
+        for uid, p in (("a", f), ("b", plain), ("c", mp3)):
             rel = p.relative_to(env["music"] / "library").as_posix()
             s.add(Track(uid=uid, path=rel, artist="Artist", title=p.name, duration_s=12, nd_song_id=uid,
                         fingerprint=fingerprint("Artist", p.name)))
@@ -360,3 +362,6 @@ async def test_real_ffmpeg_halves_a_320_mp3_and_the_copy_is_reproducible(env):
 
     r = await c.get("/api/listen/stream", params={"ref": "nd:b", "q": "mobile"})
     assert r.headers[VARIANT] == light.ORIGINAL and r.content == plain.read_bytes()
+    for q in ("mobile", "standard"):
+        r = await c.get("/api/listen/stream", params={"ref": "nd:c", "q": q})
+        assert r.headers[VARIANT] == light.ORIGINAL and r.content == mp3.read_bytes()

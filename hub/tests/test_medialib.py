@@ -65,7 +65,9 @@ async def env(hub_env):
         elif name == "getArtist":
             body = {"artist": {**ARTISTS[1], "album": state.get("artist_albums", ALBUMS)}}
         elif name == "getStarred2":
-            body = {"starred2": {"song": SONGS, "album": ALBUMS[:1], "artist": ARTISTS[1:]}}
+            body = {"starred2": {"song": state.get('starred', SONGS), "album": ALBUMS[:1], "artist": ARTISTS[1:]}}
+        elif name == "getSong":
+            body = {"song": next((x for x in SONGS if x['id'] == p['id']), {})}
         elif name == "getPlaylist":
             body = {"playlist": {"id": "pl1", "name": "Дорога", "songCount": 2, "duration": 465, "entry": SONGS}}
         elif name == "getCoverArt":
@@ -92,6 +94,71 @@ async def add_track(artist: str, title: str, nd_song_id: str, **kw) -> int:
         s.add(t)
         await s.flush()
         return t.id
+
+
+async def test_shared_song_and_domains(env):
+    c = env['client']
+    assert (await c.get('/api/nd/songs/ndK')).json()['nd_song_id'] == 'ndK'
+    assert (await c.get('/api/nd/songs/no')).status_code == 404
+    assert (await c.get('/t/ndK', follow_redirects=False)).headers['location'] == '/#/lib/song/ndK'
+    assert (await c.get('/.well-known/assetlinks.json', headers={'host': 'other.test'})).json() == []
+    assert (await c.get('/.well-known/assetlinks.json', headers={'host': 'music.pichenka007gd.ru'})).json()[0]['target']['package_name'] == 'com.pichenka007gd.homemusic'
+    assert (await c.post('/api/nd/resolve-link', json={'url': 'https://example.test/track/1'})).status_code == 422
+
+
+async def test_flac_requires_current_like_even_after_discovery(env):
+    from app.config import get_settings
+    from app.db import session_scope
+    from app.models import Track
+    from sqlalchemy import select
+    c = env['client']
+    async with session_scope() as s:
+        song = await s.scalar(select(Track).where(Track.nd_song_id == 'ndK'))
+        song.path, song.codec = 'track.flac', 'flac'
+    path = get_settings().library_dir / 'track.flac'
+    path.parent.mkdir(exist_ok=True, parents=True)
+    path.write_bytes(b'fLaC' + bytes(100))
+    async def files():
+        return (await c.post('/api/nd/flac', json={'ids': ['ndK', 'missing']})).json()
+    assert 'ndK' in await files()
+    env['state']['starred'] = []
+    assert await files() == {}
+    assert (await c.post('/api/star', json={'song_ids': ['ndK']})).status_code == 200
+    version = (await files())['ndK']
+    url = f'/api/nd/flac/ndK?version={version}'
+    assert (await c.get(url, headers={'range':'bytes=0-3'})).content == b'fLaC'
+    assert (await c.post('/api/star', json={'song_ids': ['ndK'], 'unstar': True})).status_code == 200
+    env['state']['starred'] = SONGS
+    assert (await c.get(url)).status_code == 404
+
+
+async def test_connected_masters_are_only_requested_on_like(env, monkeypatch):
+    from app.config import get_settings
+    from app.library import flac_upgrade
+    from app.db import session_scope
+    from app.models import Track
+    from sqlalchemy import select
+    async with session_scope() as s:
+        t = await s.scalar(select(Track).where(Track.nd_song_id == 'ndK'))
+        t.codec = 'mp3'
+        uid, tid = t.uid, t.id
+    source = get_settings().music_root / '.flac-source'
+    source.mkdir()
+    (source / f'{uid}.flac').write_bytes(b'fLaC')
+    calls = []
+    async def replace(track_id, path):
+        calls.append((track_id, path.read_bytes()))
+    monkeypatch.setattr(flac_upgrade, 'replace_lossy', replace)
+    monkeypatch.setattr(flac_upgrade, 'require_space', lambda *args: None)
+    env['state']['starred'] = []
+    await flac_upgrade.import_liked_masters()
+    assert not calls
+    await env['client'].post('/api/star', json={'song_ids': ['ndK']})
+    await flac_upgrade.import_liked_masters()
+    assert calls == [(tid, b'fLaC')]
+    await env['client'].post('/api/star', json={'song_ids': ['ndK'], 'unstar': True})
+    await flac_upgrade.import_liked_masters()
+    assert len(calls) == 1
 
 
 async def test_album_songs_are_owned_tracks_with_the_hubs_refs(env):
@@ -246,7 +313,7 @@ async def test_guest_access_is_limited_to_public_media(env, monkeypatch):
     path.write_bytes(b"music")
 
     async def open_media(ref, rng, *, full_only, ahead=False, quality=None):
-        assert ref == "nd:ndK" and full_only == (rng is None) and not ahead and quality is None
+        assert ref == "nd:ndK" and full_only == (rng is None) and not ahead and quality == 'standard'
         return listen.Media(listen.Choice(ref, "library", "Кино", "Группа крови"), path=path)
 
     monkeypatch.setattr(listen, "open_media", open_media)

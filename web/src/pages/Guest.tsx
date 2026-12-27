@@ -26,6 +26,8 @@ function playable(track: GuestTrack): ListenTrack {
 export function GuestPage({ path }: { path: string }) {
   const desktop = useDesktop();
   const albumId = matchPath('/lib/album/:id', path)?.id;
+  const songId = matchPath('/lib/song/:id', path)?.id;
+  const song = useAsync((signal) => request<GuestTrack>('GET', `/api/guest/library/song/${enc(songId ?? '')}`, { signal }), [songId], !!songId);
   const artistId = matchPath('/lib/artist/:id', path)?.id;
   const tab = path === '/search' ? 'search' : path.startsWith('/lib') || path === '/artists' || path === '/liked' ? 'library' : 'home';
   const fullPlayer = path === '/player';
@@ -115,7 +117,7 @@ export function GuestPage({ path }: { path: string }) {
     finally { setSaving(false); }
   }
 
-  const rows = tab === 'search' ? tracks : path === '/liked' ? profile?.favorites : albumId && !album.loading && !album.error ? album.data?.tracks : undefined;
+  const rows = songId && song.data ? [song.data] : tab === 'search' ? tracks : path === '/liked' ? profile?.favorites : albumId && !album.loading && !album.error ? album.data?.tracks : undefined;
   const login = (
     <div>
       <div className="flex flex-wrap items-center gap-x-2">
@@ -142,6 +144,7 @@ export function GuestPage({ path }: { path: string }) {
           reload={() => home.reload()} action={login} onRadio={(item) => void startWave(item.name)}
           primary={wave} /> : tab === 'search' || path === '/liked' ?
           <HomeHeader title={tab === 'search' ? 'Поиск' : 'Понравившиеся'} action={login} /> : null}
+        {songId && <><HomeHeader title="Трек" action={login} /><LibraryState loading={song.loading} error={song.error} retry={() => song.reload()} /></>}
         {path === '/library' && <>
           <HomeHeader title="Библиотека" action={login} />
           <div className="grid grid-cols-2 gap-2 px-4 pt-3">

@@ -37,6 +37,15 @@ class HubShareActivity : AppCompatActivity() {
         setContentView(bind.root)
         bind.hubShareClose.setOnClickListener { finish() }
 
+        val shared = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString().orEmpty()
+        val link = URL_RE.find(shared)?.value?.trimEnd('.', ',', '!', ')', '»')
+        if (link != null && MusicLinks.supported(link) && !intent.hasExtra(Intent.EXTRA_STREAM)) {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(link), this, MainActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP))
+            finish()
+            return
+        }
+
         if (!DownloadRepair.isUserAuthenticated()) {
             Toast.makeText(this, R.string.homemusic_share_login_first, Toast.LENGTH_LONG).show()
             startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))

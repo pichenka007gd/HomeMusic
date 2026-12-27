@@ -63,7 +63,30 @@ object HubSettings {
 
     /** «Микс дня на телефон» (what it holds) and the mobile traffic counter of the player. */
     private fun bindTraffic(fragment: PreferenceFragmentCompat) {
+        val context = fragment.requireContext().applicationContext
+        val internal = Preferences.getDownloadDirectoryUri() == null
+        fragment.findPreference<Preference>(FlacOffline.PREF)?.apply {
+            isEnabled = internal
+            if (!internal) summary = "Для FLAC нужно хранилище приложения"
+            setOnPreferenceChangeListener { _, value ->
+                if (value == true) HomeMusic.main.post { FlacOffline.schedule(context) }
+                true
+            }
+        }
+        fragment.findPreference<Preference>("homemusic_storage")?.let { pref ->
+            HomeMusic.io.execute {
+                val downloads = com.eddyizm.tempus.util.DownloadUtil.getDownloadTracker(context).storedBytes()
+                val flac = FlacOffline.size()
+                val cache = com.eddyizm.tempus.util.DownloadUtil.getStreamingCacheForPreload(context).cacheSpace
+                fun size(n: Long) = HomeTrafficFormat.size(context, n)
+                HomeMusic.main.post {
+                    if (fragment.isAdded) pref.summary = "Загрузки приложения: ${size(downloads)} · FLAC: ${size(flac)}\nКэш воспроизведения: ${size(cache)}"
+                }
+            }
+        }
         fragment.findPreference<Preference>(MixOffline.PREF_ENABLED)?.let { pref ->
+            pref.isEnabled = internal
+            if (!internal) { pref.summary = "Микс доступен в хранилище приложения"; return@let }
             pref.setOnPreferenceChangeListener { _, _ ->
                 // the preference is written after this returns: schedule once it is
                 HomeMusic.main.post { MixOffline.schedule(fragment.requireContext().applicationContext) }

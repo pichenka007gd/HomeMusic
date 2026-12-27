@@ -29,7 +29,7 @@ from app.library.probe import ProbeError, probe
 from app.library.storage import StorageFull, require_space
 from app.matching.normalize import explicit_marker, fingerprint, normalize_title, version_kind
 from app.matching.select import rank_candidates
-from app.models import CatalogCache, Job, Track, utcnow
+from app.models import CatalogCache, Job, Track, User, utcnow
 from app.providers.base import ProviderError, ProviderUnavailable, TrackQuery
 from app.providers.soulseek import SoulseekProvider
 from app.services import svc
@@ -204,6 +204,75 @@ async def replace_lossy(track_id: int, source: Path, *, audited: bool = False, d
             saved.unlink()
             _journal(backup, {**entry, "original_deleted": True}, "complete")
     return saved
+
+
+async def liked_tracks(s, user_id, ids=None):
+    from app.auth import user_navidrome
+    from app.favorites import snapshot
+
+    states = await snapshot(s, user_id)
+    decisions = {alias: st.liked for st in states.values() if st.target_type == 'track'
+                 for alias in [*st.aliases, f'nd:{st.nd_id}', f'ref:{st.ref}']}
+    query = select(Track).where(Track.nd_song_id.is_not(None))
+    query = query.where(Track.nd_song_id.in_(ids)) if ids is not None else query.where(Track.codec.in_(_LOSSY))
+    liked, unknown = [], []
+    for t in await s.scalars(query):
+        keys = [f'nd:{t.nd_song_id}', f'ref:nd:{t.nd_song_id}']
+        if t.deezer_track_id:
+            keys.append(f'ref:dz:{t.deezer_track_id}')
+        choice = next((decisions[k] for k in keys if k in decisions), None)
+        if choice:
+            liked.append(t)
+        elif choice is None:
+            unknown.append(t)
+    if unknown:
+        async with user_navidrome(await s.get(User, user_id)) as nd:
+            starred = {song['id'] for song in (await nd.get_starred2()).get('song', []) if song.get('id')}
+        liked.extend(t for t in unknown if t.nd_song_id in starred)
+    return liked
+
+
+async def import_liked_masters() -> None:
+    """An optional mounted personal collection; only fetch a master for an effective track like."""
+    root = get_settings().music_root / '.flac-source'
+    if not root.is_dir():
+        return
+    async with session_scope() as s:
+        users = list(await s.scalars(select(User.id)))
+    seen = set()
+    for user in users:
+        async with session_scope() as s:
+            tracks = await liked_tracks(s, user)
+        for t in tracks:
+            if t.id in seen:
+                continue
+            seen.add(t.id)
+            files = [root / (key + '.flac') for key in (t.uid, t.isrc) if key and re.fullmatch(r'[A-Za-z0-9_-]{1,64}', key)]
+            source = next((p for p in files if p.is_file() and not p.is_symlink()), None)
+            if not source:
+                continue
+            stage = staging_dir_for('liked-master', t.id)
+            try:
+                require_space(stage, source.stat().st_size)
+                copy = stage / 'candidate.flac'
+                await asyncio.to_thread(shutil.copyfile, source, copy)
+                async with session_scope() as s:
+                    if not await liked_tracks(s, user, [t.nd_song_id]):
+                        continue
+                await replace_lossy(t.id, copy)
+            except Exception:
+                log.exception('Could not verify or install local FLAC for track %s', t.id)
+            finally:
+                cleanup_dir(stage)
+
+
+async def liked_master_loop() -> None:
+    while True:
+        try:
+            await import_liked_masters()
+        except Exception:
+            log.exception('Liked FLAC sync failed')
+        await asyncio.sleep(300)
 
 
 async def schedule() -> None:

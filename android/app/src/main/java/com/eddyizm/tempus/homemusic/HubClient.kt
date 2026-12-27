@@ -572,6 +572,27 @@ object HubClient {
     fun likedSongs(): HubLikedSongs =
         call({ Request.Builder().url("$it/api/nd/liked").build() }) { parse(it, HubLikedSongs::class.java) }
 
+    internal fun lossless(ids: List<String>): Map<String, String> {
+        val body = gson.toJson(mapOf("ids" to ids)).toRequestBody(JSON)
+        return callOnce({ Request.Builder().url("$it/api/nd/flac").post(body).build() }) { response ->
+            JsonParser.parseString(response.body!!.string()).asJsonObject.entrySet().associate { it.key to it.value.asString }
+        }
+    }
+
+    internal fun fetchFlac(network: android.net.Network, id: String, version: String, read: (java.io.InputStream) -> Unit) {
+        val session = accountSession.get() ?: throw IOException("Нет сессии обновления")
+        val request = Request.Builder().url("${session.base}/api/nd/flac/$id?version=$version")
+            .header("Cookie", session.cookie).build()
+        val client = fixedCookieHttp.newBuilder().socketFactory(network.socketFactory)
+            .dns(object : okhttp3.Dns {
+                override fun lookup(hostname: String) = network.getAllByName(hostname).toList()
+            }).build()
+        client.newCall(request).execute().use {
+            if (!it.isSuccessful) throw error(it)
+            read(it.body!!.byteStream())
+        }
+    }
+
     /** Queues the download of one catalog track; [star]: ♥ it in Navidrome once imported. */
     @JvmStatic
     @WorkerThread

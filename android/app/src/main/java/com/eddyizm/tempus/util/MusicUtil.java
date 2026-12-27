@@ -136,6 +136,7 @@ public class MusicUtil {
                 uri.append("&c=").append(params.get("c"));
 
             uri.append("&id=").append(id);
+            if (com.eddyizm.tempus.homemusic.HubConfig.isEnabled()) uri.append("&hmStandard=1");
         } else {
             uri.append(download.getDownloadUri());
         }

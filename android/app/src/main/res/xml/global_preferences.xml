@@ -30,6 +30,12 @@
             app:isPreferenceVisible="false" />
 
         <SwitchPreference
+            android:key="homemusic_flac_wifi"
+            android:defaultValue="true"
+            android:title="FLAC для скачанных лайков"
+            android:summary="Загружать доступные оригиналы по безлимитному Wi-Fi. Основной формат — Opus 320 кбит/с. MP3 сохраняется без перекодирования." />
+        <Preference android:key="homemusic_storage" android:title="Хранилище музыки" />
+        <SwitchPreference
             android:key="homemusic_traffic_economy"
             android:defaultValue="true"
             android:title="@string/homemusic_settings_economy"

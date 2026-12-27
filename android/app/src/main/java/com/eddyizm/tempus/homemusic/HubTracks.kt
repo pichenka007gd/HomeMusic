@@ -217,7 +217,7 @@ object HubTracks {
         val eligible = isStreamUri(uri) || HubLight.libraryId(uri.toString()) != null
         if (!eligible) return original
         val fullKey = if (isStreamUri(uri)) HubLight.fullTrackKey(original) else original
-        val economy = HomeTraffic.economy()
+        val economy = HubConfig.isEnabled() || HomeTraffic.economy()
         val cached = economy && originalCached(fullKey)
         val light = HubLight.useLight(economy, true, cached)
         HubLog.d(TAG, "variant of ${uri.lastPathSegment}: economy=$economy originalCached=$cached -> light=$light")
@@ -276,8 +276,8 @@ object HubTracks {
 
         override fun open(dataSpec: DataSpec): Long {
             // The cache key says which variant the cache entry is (`variantKey`); with no cache, the network decides.
-            val light = HubLight.asked(dataSpec.key, dataSpec.uri.toString(), HomeTraffic.economy())
-            HubLog.d(TAG, "open ${dataSpec.uri.lastPathSegment} key=${dataSpec.key} light=$light at ${dataSpec.position}")
+            val light = HubLight.asked(dataSpec.key, dataSpec.uri.toString(), HubConfig.isEnabled() || HomeTraffic.economy())
+            HubLog.d(TAG, "open ${dataSpec.uri.lastPathSegment} light=$light at ${dataSpec.position}")
             val catalog = dataSpec.uri.scheme == SCHEME
             val libraryId = if (!catalog && light) HubLight.libraryId(dataSpec.uri.toString()) else null
             if (!catalog && libraryId == null) {
@@ -307,12 +307,18 @@ object HubTracks {
                 if (catalog && hub.responseHeaders.entries.any {
                     it.key.equals("X-HomeMusic-Listen-Kind", ignoreCase = true) && it.value.firstOrNull() == "preview"
                 }) throw IOException(App.getContext().getString(R.string.homemusic_full_track_unavailable))
-                if (light && HubLight.variantOf(hub.responseHeaders) == HubLight.PENDING) markBad(dataSpec)
+                if (light && HubLight.variantOf(hub.responseHeaders) == HubLight.PENDING) {
+                    if (dataSpec.uri.lastPathSegment == "download") throw IOException("Opus ещё не готов")
+                    markBad(dataSpec)
+                }
                 length
             } catch (e: IOException) {
                 // The Hub does not give a song Navidrome has: Navidrome's own file (kept in the cache under the key
                 // of the light variant for now, `markBad` drops it after).
-                if (libraryId == null) { hub.close(); current = null; throw e }
+                if (libraryId == null || dataSpec.uri.lastPathSegment == "download" &&
+                    (e !is HttpDataSource.InvalidResponseCodeException || e.responseCode != 404)) {
+                    hub.close(); current = null; throw e
+                }
                 HubLog.w(TAG, "the Hub does not give $ref, Navidrome does: $e")
                 hub.close()
                 current = other

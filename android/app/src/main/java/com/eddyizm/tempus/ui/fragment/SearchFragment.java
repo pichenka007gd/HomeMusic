@@ -76,7 +76,11 @@ public class SearchFragment extends Fragment implements ClickCallback {
 
         initSearchResultView();
         initSearchView();
-        inputFocus();
+        String previous = searchViewModel.getQuery();
+        if (isQueryValid(previous)) {
+            bind.searchBar.setText(previous);
+            view.post(() -> { if (getView() == view) performSearch(previous); });
+        } else inputFocus();
 
         return view;
     }
@@ -173,7 +177,7 @@ public class SearchFragment extends Fragment implements ClickCallback {
 
                     @Override
                     public void onTextChanged(CharSequence charSequence, int start, int before, int count) {
-                        if (start + count > 1) {
+                        if (charSequence.length() > 1) {
                             setSearchSuggestions(charSequence.toString());
                         } else {
                             setRecentSuggestions();
@@ -283,6 +287,7 @@ public class SearchFragment extends Fragment implements ClickCallback {
         serverAlbums = Collections.emptyList();
         serverArtists = Collections.emptyList();
         serverAnswered = false;
+        renderSearch(localSongs, localAlbums, localArtists, true);
         HomeMusic.main.removeCallbacks(serverTimeout);
 
         // The files on the phone answer at once — the search works offline; the server's results only add to them.

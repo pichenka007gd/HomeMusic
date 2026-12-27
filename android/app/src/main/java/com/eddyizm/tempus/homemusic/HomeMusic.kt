@@ -132,6 +132,8 @@ object HomeMusic {
     fun onStart(activity: MainActivity) {
         if (!HubConfig.isEnabled() || !DownloadRepair.isUserAuthenticated()) return
         HomeStatus.attach(activity)
+        MusicLinks.consume(activity)
+        FlacOffline.schedule(activity)
         HubPlays.refreshFavorites()
         CatalogFavorites.start()
         HubEvents.start(activity)
@@ -164,6 +166,7 @@ object HomeMusic {
     @JvmStatic
     fun handleIntent(activity: MainActivity, intent: Intent?): Boolean {
         if (!HubConfig.isEnabled() || intent == null) return false
+        if (MusicLinks.accept(activity, intent)) return true
         val route = intent.getStringExtra(EXTRA_HUB_ROUTE) ?: return false
         intent.removeExtra(EXTRA_HUB_ROUTE)
         if (!DownloadRepair.isUserAuthenticated()) {
@@ -178,6 +181,8 @@ object HomeMusic {
     @JvmStatic
     fun onAuthenticated(activity: MainActivity) {
         if (!HubConfig.isEnabled()) return
+        MusicLinks.consume(activity)
+        FlacOffline.schedule(activity)
         val route = pendingRoute ?: return
         pendingRoute = null
         HubNavigator.open(activity, route)

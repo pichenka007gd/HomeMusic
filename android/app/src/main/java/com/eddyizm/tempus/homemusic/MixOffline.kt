@@ -29,7 +29,7 @@ import java.util.concurrent.TimeUnit
  */
 object MixOffline {
     const val PREF_ENABLED = "homemusic_mix_offline"
-    private const val PREF_STATE = "homemusic_mix_offline_state"
+    private val PREF_STATE get() = "homemusic_mix_offline_state:${Preferences.getServerId()}"
     private const val WORK_PERIODIC = "homemusic_mix_offline"
     private const val WORK_NOW = "homemusic_mix_offline_now"
 
@@ -130,6 +130,7 @@ class MixOfflineWorker(context: Context, params: WorkerParameters) : Worker(cont
     }
 
     private fun run(): Result {
+        val account = Preferences.getServerId() ?: return Result.success()
         val mix = HubClient.mixToday().mix ?: return Result.success()
         val playlistId = mix.ndPlaylistId?.takeIf { it.isNotBlank() } ?: return Result.success()
         val client = App.getSubsonicClientInstance(false)
@@ -147,13 +148,15 @@ class MixOfflineWorker(context: Context, params: WorkerParameters) : Worker(cont
         val plan = MixOffline.plan(state, mix.id, ids, onPhone, liked)
         HubLog.i(TAG, "mix ${mix.id}: download ${plan.download.size}, remove ${plan.remove.size}, kept ${plan.next.owned.size}")
 
-        removeAll(tracker, plan.remove)
+        if (account != Preferences.getServerId()) return Result.success()
+        removeAll(tracker, plan.remove.filter { tracker.automatic(it) })
         var current = plan.next
         MixOffline.save(current)
 
         val byId = songs.associateBy { it.id }
         val dir = applicationContext.getExternalFilesDir(null) ?: applicationContext.filesDir
         for (id in plan.download) {
+            if (account != Preferences.getServerId()) return Result.success()
             val song = byId[id] ?: continue
             if (isStopped || HomeTraffic.isMetered()) return Result.retry()
             if (tracker.isRequested(id)) continue
@@ -161,10 +164,11 @@ class MixOfflineWorker(context: Context, params: WorkerParameters) : Worker(cont
                 HubLog.i(TAG, "mix: no room left")
                 return Result.success()
             }
+            if (!tracker.download(MappingUtil.mapDownload(song), Download(song), true)) return Result.retry()
             current = current.copy(owned = current.owned + id, tried = current.tried + id)
             MixOffline.save(current)
-            if (!tracker.download(MappingUtil.mapDownload(song), Download(song), true)) return Result.retry()
             if (!await(tracker, id)) {
+                if (account != Preferences.getServerId() || !tracker.automatic(id)) return Result.retry()
                 // switched to mobile data (or stopped) under way: take the half-loaded song back, the next run goes on
                 DownloadRepository().getDownload(id)?.let { tracker.remove(MappingUtil.mapDownload(it), it) }
                 MixOffline.save(current.copy(owned = current.owned - id, tried = current.tried - id))
