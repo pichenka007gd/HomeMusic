@@ -43,7 +43,7 @@ class HubMe {
 
 /** What the sign-in screen may offer (`GET /api/auth/options`). */
 class HubAuthOptions {
-    var invites: Boolean = false
+    @SerializedName("password_signup") var passwordSignup: Boolean = false
     /** Registration by email: a code in a letter, no invite needed. */
     @SerializedName("email_signup") var emailSignup: Boolean = false
     @SerializedName("google_client_id") var googleClientId: String? = null
@@ -423,12 +423,8 @@ object HubClient {
         return try { authOptions() } finally { loginEndpoint.remove() }
     }
 
-    /** A new account by an invite code; signs in to the Hub too (the cookie). */
-    @JvmStatic
-    @WorkerThread
-    @Throws(IOException::class)
-    fun register(code: String, username: String, password: String): HubMe =
-        post(mapOf("code" to code, "username" to username, "password" to password), "/api/auth/register", HubMe::class.java)
+    fun signup(username: String, password: String): HubMe =
+        post(mapOf("username" to username, "password" to password), "/api/auth/signup", HubMe::class.java)
 
     /** Sends a registration code to [email]; HTTP 409 — the address has an account already. */
     @JvmStatic
@@ -451,12 +447,11 @@ object HubClient {
     fun loginByEmail(email: String, password: String): HubMe =
         post(mapOf("username" to email, "password" to password), "/api/auth/login", HubMe::class.java)
 
-    /** Google's ID token → the linked account; HTTP 409 — not linked yet: send [code] (and a [username]) to register. */
     @JvmStatic
     @WorkerThread
     @Throws(IOException::class)
-    fun googleLogin(idToken: String, code: String? = null, username: String? = null): HubGoogleLogin =
-        post(mapOf("id_token" to idToken, "code" to code, "username" to username), "/api/auth/google", HubGoogleLogin::class.java)
+    fun googleLogin(idToken: String): HubGoogleLogin =
+        post(mapOf("id_token" to idToken), "/api/auth/google", HubGoogleLogin::class.java)
 
     @JvmStatic
     @WorkerThread

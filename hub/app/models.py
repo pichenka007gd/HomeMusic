@@ -89,23 +89,8 @@ class AssistantDailyUsage(Base):
     messages: Mapped[int] = mapped_column(Integer)
 
 
-class Invite(Base):
-    """One-time registration code the admin hands to a person (FR-1: accounts only by invitation)."""
-
-    __tablename__ = "invites"
-
-    id: Mapped[int] = mapped_column(primary_key=True)
-    code: Mapped[str] = mapped_column(String(32), unique=True)  # normalized: upper case, no dashes
-    note: Mapped[str] = mapped_column(String(128), default="")  # who it is for
-    created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
-    expires_at: Mapped[datetime] = mapped_column(DateTime)
-    used_at: Mapped[datetime | None] = mapped_column(DateTime)
-    used_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
-
-
 class EmailCode(Base):
-    """A code sent to an email for registration without an invite: whoever reads the letter owns the address."""
+    """A code sent to confirm ownership of an email address."""
 
     __tablename__ = "email_codes"
 

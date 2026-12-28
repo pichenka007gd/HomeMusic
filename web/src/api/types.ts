@@ -22,14 +22,8 @@ export interface MeOut {
   email?: string | null;
 }
 
-export interface RegisterIn {
-  code: string;
-  username: string;
-  password: string;
-}
-
 export interface AuthOptionsOut {
-  invites: boolean;
+  password_signup: boolean;
   email_signup?: boolean;
   google_client_id: string | null;
   google_web_enabled?: boolean;
@@ -47,27 +41,12 @@ export interface EmailCodeOut {
   resend_in: number;
 }
 
-export interface EmailRegisterIn extends RegisterIn {
+export interface EmailRegisterIn extends LoginIn {
+  code: string;
   email: string;
 }
 
 // --- admin ---------------------------------------------------------------------------------
-
-export interface InviteIn {
-  note: string;
-  days?: number | null;
-}
-
-export interface InviteOut {
-  id: number;
-  code: string;
-  note: string;
-  status: 'active' | 'used' | 'expired';
-  created_at: string;
-  expires_at: string;
-  used_at: string | null;
-  used_by: string | null;
-}
 
 export interface AdminUserOut {
   id: number | null;
@@ -80,7 +59,6 @@ export interface AdminUserOut {
   player_seen_at: string | null;
   google_email: string | null;
   email?: string | null;
-  invite_note: string | null;
   ai_cost_usd: number;
   ai_cost_30d_usd: number;
   ai_requests: number;

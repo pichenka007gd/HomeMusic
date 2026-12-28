@@ -1,5 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- HomeMusic sign-in: the server first (one is offered), then the account, a registration by invite code, by email or Google. -->
 <ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:id="@+id/hm_login_root"
@@ -163,15 +162,15 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginBottom="12dp"
-                android:hint="@string/homemusic_login_code"
+                android:hint="@string/homemusic_login_email_code"
                 android:visibility="gone"
-                app:placeholderText="ABCD-EFGH">
+                app:placeholderText="000000">
 
                 <com.google.android.material.textfield.TextInputEditText
                     android:id="@+id/hm_login_code"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:inputType="textCapCharacters|textNoSuggestions|textVisiblePassword"
+                    android:inputType="number"
                     android:letterSpacing="0.1"
                     android:maxLength="12"
                     android:singleLine="true" />
@@ -267,14 +266,33 @@
             android:layout_width="match_parent"
             android:layout_height="56dp" />
 
-        <com.google.android.material.button.MaterialButton
-            android:id="@+id/hm_login_google"
-            style="@style/Widget.Material3.Button.OutlinedButton"
+        <LinearLayout
             android:layout_width="match_parent"
-            android:layout_height="56dp"
+            android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
-            android:text="@string/homemusic_login_google"
-            android:visibility="gone" />
+            android:orientation="horizontal">
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/hm_login_google"
+                style="@style/Widget.Material3.Button.OutlinedButton"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
+                android:layout_marginEnd="8dp"
+                android:paddingHorizontal="8dp"
+                android:minHeight="56dp"
+                android:text="@string/homemusic_login_google"
+                android:visibility="gone" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/hm_login_switch"
+                style="@style/Widget.Material3.Button.OutlinedButton"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:paddingHorizontal="8dp"
+                android:minHeight="56dp" />
+        </LinearLayout>
 
         <com.google.android.material.button.MaterialButton
             android:id="@+id/hm_login_email_switch"
@@ -285,14 +303,6 @@
             android:minHeight="48dp"
             android:text="@string/homemusic_login_to_email"
             android:visibility="gone" />
-
-        <com.google.android.material.button.MaterialButton
-            android:id="@+id/hm_login_switch"
-            style="@style/Widget.Material3.Button.OutlinedButton"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:minHeight="48dp" />
 
         <TextView
             android:id="@+id/hm_login_hint"

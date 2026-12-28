@@ -6,18 +6,18 @@ import { Button, Field, Notice } from '../components/ui';
 import { STANDALONE } from '../lib/embedded';
 import { Link } from '../lib/router';
 
-// register — by an invite code; email — by a code from a letter, no invite needed
-type Mode = 'login' | 'register' | 'email';
+type Mode = 'login' | 'signup' | 'email';
 
 const SUBTITLE: Record<Mode, string> = {
   login: 'Войдите со своим именем и паролем',
-  register: 'Новый аккаунт по коду приглашения',
+  signup: 'Новый аккаунт',
   email: 'Новый аккаунт по почте',
 };
 
 export function LoginPage({ onLogin, guest }: { onLogin: (me: MeOut) => void; guest?: boolean }) {
   const [mode, setMode] = useState<Mode>('login');
   const [emailSignup, setEmailSignup] = useState(false);
+  const [passwordSignup, setPasswordSignup] = useState(false);
   const [googleClientId, setGoogleClientId] = useState<string>();
   const [code, setCode] = useState('');
   const [email, setEmail] = useState('');
@@ -35,6 +35,7 @@ export function LoginPage({ onLogin, guest }: { onLogin: (me: MeOut) => void; gu
     const ctl = new AbortController();
     api.authOptions(ctl.signal).then((o) => {
       setEmailSignup(!!o.email_signup);
+      setPasswordSignup(!!o.password_signup);
       if (STANDALONE && o.google_web_enabled && o.google_client_id) setGoogleClientId(o.google_client_id);
     }, () => {});
     return () => ctl.abort();
@@ -75,11 +76,11 @@ export function LoginPage({ onLogin, guest }: { onLogin: (me: MeOut) => void; gu
   const mismatch = newAccount && password2 !== '' && password !== password2;
   const ready = awaitingLetter
     ? !!email.trim()
-    : !!username.trim() && !!password && (mode === 'login' || (!!code.trim() && password === password2));
+    : !!username.trim() && !!password && (mode === 'login' || ((mode === 'signup' || !!code.trim()) && password === password2));
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
-    if (!ready) return;
+    if (!ready || busy) return;
     if (awaitingLetter) return void sendLetter();
     setBusy(true);
     setError(undefined);
@@ -88,8 +89,8 @@ export function LoginPage({ onLogin, guest }: { onLogin: (me: MeOut) => void; gu
       onLogin(
         mode === 'login'
           ? await api.login(body)
-          : mode === 'register'
-            ? await api.register({ ...body, code: code.trim() })
+          : mode === 'signup'
+            ? await api.signup(body)
             : await api.emailRegister({ ...body, code: code.trim(), email: sentTo ?? email.trim() }),
       );
     } catch (err) {
@@ -111,19 +112,6 @@ export function LoginPage({ onLogin, guest }: { onLogin: (me: MeOut) => void; gu
           <p className="text-sm text-muted">{SUBTITLE[mode]}</p>
         </div>
         <form onSubmit={submit} className="space-y-4">
-          {mode === 'register' && (
-            <Field label="Код приглашения">
-              <input
-                className="input font-mono uppercase tracking-widest"
-                placeholder="ABCD-EFGH"
-                autoComplete="one-time-code"
-                {...plain}
-                value={code}
-                onChange={(e) => setCode(e.target.value)}
-                required
-              />
-            </Field>
-          )}
           {mode === 'email' && (
             <Field label="Почта">
               <input
@@ -183,7 +171,7 @@ export function LoginPage({ onLogin, guest }: { onLogin: (me: MeOut) => void; gu
           )}
           {!awaitingLetter && (
             <>
-              <Field label={mode === 'login' ? 'Имя или почта' : 'Имя'}>
+              <Field label={mode === 'login' ? 'Ник или почта' : 'Ник'}>
                 <input className="input" autoComplete="username" {...plain} value={username} onChange={(e) => setUsername(e.target.value)}
                   aria-describedby={mode === 'login' ? 'login-case-hint' : undefined} required />
               </Field>
@@ -201,7 +189,7 @@ export function LoginPage({ onLogin, guest }: { onLogin: (me: MeOut) => void; gu
                 />
               </Field>
               {newAccount && (
-                <Field label="Пароль ещё раз">
+                <Field label="Повторите пароль">
                   <input className="input" type="password" autoComplete="new-password" value={password2} onChange={(e) => setPassword2(e.target.value)} required />
                 </Field>
               )}
@@ -213,9 +201,14 @@ export function LoginPage({ onLogin, guest }: { onLogin: (me: MeOut) => void; gu
             {mode === 'login' ? 'Войти' : awaitingLetter ? 'Получить код' : 'Создать аккаунт'}
           </Button>
         </form>
-        {mode === 'login' && googleClientId && <GoogleLogin clientId={googleClientId} onLogin={onLogin} />}
+        {mode === 'login' && <div className="mt-3 flex items-center gap-3">
+          {googleClientId && <GoogleLogin compact={passwordSignup} clientId={googleClientId} onLogin={onLogin} />}
+          {passwordSignup && <Button type="button" className="flex-1" disabled={busy} onClick={() => switchTo('signup')}>
+            Создать аккаунт
+          </Button>}
+        </div>}
         <div className="mt-6 flex flex-col items-center">
-          {guest && <Link to="/home" className="flex min-h-11 items-center text-sm font-semibold text-accent">Слушать без аккаунта</Link>}
+          {guest && mode === 'login' && <Link to="/home" className="flex min-h-11 items-center text-sm font-semibold text-accent">Слушать без аккаунта</Link>}
           {mode === 'login' ? (
             <>
               {emailSignup && (
@@ -223,9 +216,6 @@ export function LoginPage({ onLogin, guest }: { onLogin: (me: MeOut) => void; gu
                   Зарегистрироваться по почте
                 </button>
               )}
-              <button type="button" className="min-h-11 text-sm font-semibold text-accent" onClick={() => switchTo('register')}>
-                У меня есть код приглашения
-              </button>
             </>
           ) : (
             <button type="button" className="min-h-11 text-sm font-semibold text-accent" onClick={() => switchTo('login')}>
@@ -236,7 +226,7 @@ export function LoginPage({ onLogin, guest }: { onLogin: (me: MeOut) => void; gu
         {mode !== 'login' && <p className="mt-2 text-center text-xs text-dim">
           {awaitingLetter
               ? 'Пришлём на почту код из 6 цифр: он подтвердит, что адрес ваш.'
-              : 'Имя — латиницей или по-русски, без пробелов; пароль — не короче 6 символов.'}
+              : 'Ник — от 2 до 32 символов без пробелов. Пароль — от 6 символов.'}
         </p>}
       </div>
     </div>

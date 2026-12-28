@@ -1,6 +1,5 @@
 package com.eddyizm.tempus.homemusic
 
-import android.text.InputType
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -38,20 +37,16 @@ import java.util.concurrent.TimeUnit
 
 /**
  * HomeMusic's sign-in screen in place of Tempus's server list: the server first (the HomeMusic one is
- * offered), then the name (or the email) and password — or a new account by an invite code, by email (a code in
- * a letter), or Google. The account is a Navidrome user; registration and Google go through the Hub
- * (`/api/auth/register`, `/api/auth/email/…`, `/api/auth/google`), then the player signs in to Navidrome as usual.
+ * offered), then a password or Google. The Hub provisions a regular Navidrome user for new accounts.
  */
 @OptIn(UnstableApi::class)
 class HomeLogin private constructor(private val fragment: Fragment, private val b: FragmentHomemusicLoginBinding) {
-    internal enum class Step { SERVER, ACCOUNT, SIGNUP, REGISTER, EMAIL }
+    internal enum class Step { SERVER, ACCOUNT, PASSWORD_SIGNUP, EMAIL }
 
     private var step = Step.SERVER
     private var server = ""
     private var hubServer = ""
     private var options: HubAuthOptions? = null
-    private var googleToken: String? = null
-    private var googleEmail: String? = null
     /** The address the registration letter went to; the rest of the email form shows once it is sent. */
     private var emailSent: String? = null
     private var resendAt = 0L
@@ -62,10 +57,7 @@ class HomeLogin private constructor(private val fragment: Fragment, private val 
         override fun handleOnBackPressed() {
             when {
                 busy -> Unit
-                step == Step.REGISTER || step == Step.EMAIL -> {
-                    val start = signupStep(options, Flavors.hasGoogleSignIn())
-                    show(if (start == Step.SIGNUP && googleToken == null) Step.SIGNUP else Step.ACCOUNT)
-                }
+                step == Step.PASSWORD_SIGNUP || step == Step.EMAIL -> show(Step.ACCOUNT)
                 else -> show(Step.SERVER)
             }
         }
@@ -161,65 +153,50 @@ class HomeLogin private constructor(private val fragment: Fragment, private val 
     }
 
     private fun show(next: Step) {
-        if (next != Step.REGISTER) {
-            googleToken = null
-            googleEmail = null
-        }
         val changed = next != step
         if (changed) b.hmLoginCode.text = null
         step = next
         back.isEnabled = next != Step.SERVER
         clearError()
-        val google = googleToken != null
         val email = next == Step.EMAIL
         // the email form before its letter: only the address
         val awaiting = email && emailSent == null
-        val newAccount = next == Step.REGISTER || email
-        val choosing = next == Step.SIGNUP
-        val emailSignup = options?.emailSignup == true
+        val newAccount = next == Step.PASSWORD_SIGNUP || email
         b.hmLoginServerStep.isVisible = next == Step.SERVER
         b.hmLoginAccountStep.isVisible = next != Step.SERVER
         b.hmLoginServerLabel.text = server
         b.hmLoginEmailLayout.isVisible = email
-        b.hmLoginCodeLayout.isVisible = next == Step.REGISTER || (email && !awaiting)
-        b.hmLoginCodeLayout.hint = str(if (email) R.string.homemusic_login_email_code else R.string.homemusic_login_code)
-        b.hmLoginCodeLayout.placeholderText = if (email) "000000" else "ABCD-EFGH"
-        b.hmLoginCode.inputType = if (email) InputType.TYPE_CLASS_NUMBER
-        else InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS or
-            InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+        b.hmLoginCodeLayout.isVisible = email && !awaiting
         b.hmLoginResend.isVisible = email && !awaiting
-        b.hmLoginUserLayout.isVisible = !awaiting && !choosing
-        b.hmLoginUserLayout.hint = str(if (next == Step.ACCOUNT && options != null) R.string.homemusic_login_user_or_email
-        else R.string.homemusic_login_user)
-        b.hmLoginPasswordLayout.isVisible = !awaiting && (next == Step.ACCOUNT || (newAccount && !google))
-        b.hmLoginPassword2Layout.isVisible = !awaiting && newAccount && !google
+        b.hmLoginUserLayout.isVisible = !awaiting
+        b.hmLoginUserLayout.hint = str(when {
+            next == Step.PASSWORD_SIGNUP -> R.string.homemusic_login_nickname
+            next == Step.ACCOUNT && options != null -> R.string.homemusic_login_user_or_email
+            else -> R.string.homemusic_login_user
+        })
+        b.hmLoginPasswordLayout.isVisible = !awaiting
+        b.hmLoginPassword2Layout.isVisible = !awaiting && newAccount
         b.hmLoginPassword.imeOptions = if (newAccount) EditorInfo.IME_ACTION_NEXT else EditorInfo.IME_ACTION_GO
         b.hmLoginSubtitle.text = when (next) {
             Step.SERVER -> str(R.string.homemusic_login_server_subtitle)
             Step.ACCOUNT -> str(R.string.homemusic_login_account_subtitle)
-            Step.SIGNUP -> str(R.string.homemusic_login_choose_signup)
-            Step.REGISTER -> if (google) str(R.string.homemusic_login_google_register_subtitle, googleEmail ?: "")
-            else str(R.string.homemusic_login_register_subtitle)
+            Step.PASSWORD_SIGNUP -> str(R.string.homemusic_login_new_account)
             Step.EMAIL -> emailSent?.let { str(R.string.homemusic_login_email_sent, it) }
                 ?: str(R.string.homemusic_login_email_subtitle)
         }
-        b.hmLoginPrimary.isVisible = !choosing || options?.invites == true
         b.hmLoginPrimary.text = str(when (next) {
             Step.SERVER -> R.string.homemusic_login_next
             Step.ACCOUNT -> R.string.homemusic_login_sign_in
-            Step.SIGNUP -> R.string.homemusic_login_to_register
-            Step.REGISTER -> R.string.homemusic_login_create
+            Step.PASSWORD_SIGNUP -> R.string.homemusic_login_create
             Step.EMAIL -> if (awaiting) R.string.homemusic_login_email_send else R.string.homemusic_login_create
         })
         b.hmLoginSwitch.text = str(if (next == Step.SERVER || next == Step.ACCOUNT) R.string.homemusic_login_create else R.string.homemusic_login_to_account)
-        b.hmLoginEmailSwitch.isVisible = choosing && emailSignup
-        b.hmLoginGoogle.isVisible = (next == Step.ACCOUNT || choosing && options?.googleOpenSignup == true) &&
+        b.hmLoginEmailSwitch.isVisible = next == Step.ACCOUNT && options?.emailSignup == true && options?.passwordSignup == true
+        b.hmLoginGoogle.isVisible = next == Step.ACCOUNT &&
             !options?.googleClientId.isNullOrBlank() && Flavors.hasGoogleSignIn()
-        b.hmLoginGoogle.text = str(if (choosing) R.string.homemusic_login_google_signup else R.string.homemusic_login_google)
         b.hmLoginHint.text = when (next) {
             Step.SERVER, Step.ACCOUNT -> ""
-            Step.SIGNUP -> if (b.hmLoginGoogle.isVisible) str(R.string.homemusic_login_google_hint) else ""
-            Step.REGISTER -> str(R.string.homemusic_login_register_hint)
+            Step.PASSWORD_SIGNUP -> str(R.string.homemusic_login_register_hint)
             Step.EMAIL -> str(if (awaiting) R.string.homemusic_login_email_hint else R.string.homemusic_login_register_hint)
         }
         b.hmLoginHint.isVisible = b.hmLoginHint.text.isNotEmpty()
@@ -228,9 +205,8 @@ class HomeLogin private constructor(private val fragment: Fragment, private val 
         if (!changed && !email) return
         when (next) {
             Step.SERVER -> b.hmLoginServer.requestFocus()
-            Step.SIGNUP -> b.hmLoginRoot.scrollTo(0, 0)
+            Step.PASSWORD_SIGNUP -> b.hmLoginUser.requestFocus()
             Step.ACCOUNT -> (if (b.hmLoginUser.text.isNullOrEmpty()) b.hmLoginUser else b.hmLoginPassword).requestFocus()
-            Step.REGISTER -> b.hmLoginCode.requestFocus()
             Step.EMAIL -> if (awaiting) { if (changed) b.hmLoginEmail.requestFocus() } else b.hmLoginCode.requestFocus()
         }
     }
@@ -249,7 +225,7 @@ class HomeLogin private constructor(private val fragment: Fragment, private val 
     }
 
     private fun startSignup() {
-        val first = signupStep(options, Flavors.hasGoogleSignIn())
+        val first = signupStep(options)
         if (first == null) {
             showError(str(if (options == null) R.string.homemusic_login_no_hub else R.string.homemusic_login_signup_closed))
             return
@@ -300,8 +276,12 @@ class HomeLogin private constructor(private val fragment: Fragment, private val 
                 if ('@' in user && options != null) hubThenSignIn { (HubClient.loginByEmail(user, password).username ?: user) to password }
                 else signIn(user, password)
             }
-            Step.SIGNUP -> show(Step.REGISTER)
-            Step.REGISTER -> register()
+            Step.PASSWORD_SIGNUP -> {
+                val user = b.hmLoginUser.text.toString().trim()
+                val password = b.hmLoginPassword.text.toString()
+                if (!required(b.hmLoginUserLayout, user) || !newPasswordOk(password)) return
+                hubThenSignIn { (HubClient.signup(user, password).username ?: user) to password }
+            }
             Step.EMAIL -> if (emailSent == null) sendEmailCode() else registerByEmail()
         }
     }
@@ -390,24 +370,6 @@ class HomeLogin private constructor(private val fragment: Fragment, private val 
         return true
     }
 
-    private fun register() {
-        val code = b.hmLoginCode.text.toString().trim()
-        val user = b.hmLoginUser.text.toString().trim()
-        val password = b.hmLoginPassword.text.toString()
-        val token = googleToken
-        if (!required(b.hmLoginCodeLayout, code) || !required(b.hmLoginUserLayout, user)) return
-        if (token == null && !newPasswordOk(password)) return
-        hubThenSignIn {
-            if (token == null) {
-                HubClient.register(code, user, password)
-                user to password
-            } else {
-                val r = HubClient.googleLogin(token, code, user)
-                (r.username ?: user) to (r.password ?: "")
-            }
-        }
-    }
-
     private fun sendEmailCode() {
         val email = b.hmLoginEmail.text.toString().trim()
         if (!required(b.hmLoginEmailLayout, email)) return
@@ -451,13 +413,7 @@ class HomeLogin private constructor(private val fragment: Fragment, private val 
         Flavors.googleSignIn(fragment.requireActivity(), clientId, object : GoogleIdCallback {
             override fun onToken(idToken: String, email: String?) {
                 if (!alive()) return
-                hubThenSignIn(onNotLinked = {
-                    // a Google account the Hub doesn't know: register it with an invite code
-                    googleToken = idToken
-                    googleEmail = email
-                    b.hmLoginUser.setText(usernameFromEmail(email))
-                    show(Step.REGISTER)
-                }) {
+                hubThenSignIn {
                     val r = HubClient.googleLogin(idToken)
                     (r.username ?: "") to (r.password ?: "")
                 }
@@ -472,7 +428,7 @@ class HomeLogin private constructor(private val fragment: Fragment, private val 
     }
 
     /** Runs [hub] (registration / Google) in the background, then signs the player in with the account it gave. */
-    private fun hubThenSignIn(onNotLinked: (() -> Unit)? = null, hub: () -> Pair<String, String>) {
+    private fun hubThenSignIn(hub: () -> Pair<String, String>) {
         setBusy(true)
         HomeMusic.io.execute {
             val result = runCatching(hub)
@@ -481,8 +437,7 @@ class HomeLogin private constructor(private val fragment: Fragment, private val 
                 result.onSuccess { (user, password) -> signIn(user, password) }
                 result.onFailure { e ->
                     setBusy(false)
-                    if (e is HubException && e.code == 409 && onNotLinked != null) onNotLinked()
-                    else showError(e.message ?: str(R.string.homemusic_login_no_hub))
+                    showError(e.message ?: str(R.string.homemusic_login_no_hub))
                 }
             }
         }
@@ -538,7 +493,7 @@ class HomeLogin private constructor(private val fragment: Fragment, private val 
         if (!alive()) return
         setBusy(false)
         // a Hub account that registered fine but can't sign in stays on the account step, with its name
-        if (step == Step.REGISTER || step == Step.EMAIL) show(Step.ACCOUNT)
+        if (step == Step.EMAIL || step == Step.PASSWORD_SIGNUP) show(Step.ACCOUNT)
         showError(message)
     }
 
@@ -567,15 +522,10 @@ class HomeLogin private constructor(private val fragment: Fragment, private val 
     }
 
     companion object {
-        internal fun signupStep(options: HubAuthOptions?, googleAvailable: Boolean): Step? {
-            if (options == null) return null
-            val google = googleAvailable && options.googleOpenSignup && !options.googleClientId.isNullOrBlank()
-            return when {
-                google || options.invites && options.emailSignup -> Step.SIGNUP
-                options.invites -> Step.REGISTER
-                options.emailSignup -> Step.EMAIL
-                else -> null
-            }
+        internal fun signupStep(options: HubAuthOptions?): Step? = when {
+            options?.passwordSignup == true -> Step.PASSWORD_SIGNUP
+            options?.emailSignup == true -> Step.EMAIL
+            else -> null
         }
 
         private const val PROBE_OK = 0
@@ -607,11 +557,6 @@ class HomeLogin private constructor(private val fragment: Fragment, private val 
             if (a.isNullOrBlank() || b.isNullOrBlank()) return false
             return normalizeServer(a)?.lowercase() == normalizeServer(b)?.lowercase()
         }
-
-        /** A suggested user name for a Google account: the part of the email before «@». */
-        @JvmStatic
-        fun usernameFromEmail(email: String?): String =
-            email.orEmpty().substringBefore('@').lowercase().filter { it.isLetterOrDigit() || it in "._-" }.take(32)
 
         /** Is there a Subsonic server at [address]? Its ping answers even without credentials. */
         private fun probe(address: String): Int {

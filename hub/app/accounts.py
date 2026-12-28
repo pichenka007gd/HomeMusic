@@ -1,5 +1,4 @@
-"""Accounts: by invitation (the admin creates a one-time code, the person registers with it) or by email (a code in
-a letter, no admin involved); each is a new Navidrome user, who may sign in with a linked Google account later."""
+"""Regular Navidrome accounts with optional Google sign-in."""
 
 from __future__ import annotations
 
@@ -22,13 +21,11 @@ from app.config import get_settings
 from app.db import session_scope
 from app.google_auth import GoogleTokenError, verify_id_token
 from app.library.navidrome import AuthError, NavidromeAdmin, NavidromeUserExists
-from app.models import EmailCode, Invite, User, utcnow
+from app.models import EmailCode, User, utcnow
 from app.security import decrypt
 
 log = logging.getLogger(__name__)
 
-CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"  # no 0/O, 1/I: the code is read out and typed by hand
-CODE_LEN = 8
 # letters of any script, digits, "._-": Navidrome takes them, and the name is typed in the player too
 USERNAME_RE = re.compile(r"^[\w.\-]{2,32}$")
 MIN_PASSWORD = 6
@@ -42,36 +39,6 @@ EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 EMAIL_RESEND_S = 60  # a new letter to the same address
 EMAIL_HOURLY = 5  # letters to one address an hour
 EMAIL_ATTEMPTS = 5  # wrong codes before the letter's code stops working
-
-
-def new_code() -> str:
-    return "".join(secrets.choice(CODE_ALPHABET) for _ in range(CODE_LEN))
-
-
-def normalize_code(code: str) -> str:
-    return re.sub(r"[^0-9A-Z]", "", code.upper())
-
-
-def format_code(code: str) -> str:
-    return f"{code[:4]}-{code[4:]}" if len(code) == 8 else code
-
-
-def invite_status(inv: Invite) -> str:
-    if inv.used_at is not None:
-        return "used"
-    return "expired" if inv.expires_at < utcnow() else "active"
-
-
-async def create_invite(s: AsyncSession, admin: User, note: str, days: int | None) -> Invite:
-    days = days or get_settings().invite_days
-    while True:
-        code = new_code()
-        if (await s.execute(select(Invite.id).where(Invite.code == code))).first() is None:
-            break
-    inv = Invite(code=code, note=note.strip(), created_by=admin.id, expires_at=utcnow() + timedelta(days=days))
-    s.add(inv)
-    await s.flush()
-    return inv
 
 
 def _check_rate() -> None:
@@ -94,29 +61,14 @@ def check_new_account(username: str, password: str) -> None:
         raise HTTPException(400, f"Пароль — не короче {MIN_PASSWORD} символов")
 
 
-async def register(s: AsyncSession, code: str, username: str, password: str,
-                   google: dict[str, Any] | None = None) -> tuple[User, str]:
-    """Creates the Navidrome user for an unused invite and signs in. Returns (user, session token)."""
-    _check_rate()
+async def signup(s: AsyncSession, username: str, password: str) -> tuple[User, str]:
     username = username.strip()
     check_new_account(username, password)
-    norm = normalize_code(code)
-    inv = (await s.execute(select(Invite).where(Invite.code == norm))).scalar_one_or_none() if norm else None
-    if inv is None or invite_status(inv) != "active":
-        raise _fail(400, "Код приглашения не подходит: проверьте его или попросите новый")
+    if len(password.encode()) > 72:
+        raise HTTPException(400, "Пароль слишком длинный. Используйте до 72 байт")
+    await s.execute(text('BEGIN IMMEDIATE'))
     await _check_name_free(s, username)
-    if google is not None:
-        await _check_google_free(s, google)
-    # Taken first, within this transaction: a second registration with the same code waits for it and finds it used.
-    res = await s.execute(update(Invite).where(Invite.id == inv.id, Invite.used_at.is_(None)).values(used_at=utcnow()))
-    if res.rowcount != 1:
-        raise _fail(400, "Код приглашения уже использован")
-    user, token = await _create_account(s, username, password, inv.note or username)
-    inv.used_by = user.id
-    if google is not None:
-        user.google_sub, user.google_email = str(google["sub"]), google.get("email")
-    log.info("registered %s by invite %s", username, inv.id, extra={"user_id": user.id})
-    return user, token
+    return await _create_account(s, username, password, username)
 
 
 async def _check_name_free(s: AsyncSession, username: str) -> None:
@@ -224,7 +176,7 @@ async def register_by_email(s: AsyncSession, email: str, code: str, username: st
                     else "Неверный код. Запросите новое письмо")
     await _check_email_free(s, email)
     await _check_name_free(s, username)
-    # Taken first, as an invite is: a second registration with the same letter finds it used.
+    # A second registration with the same letter must find it used.
     res = await s.execute(update(EmailCode).where(EmailCode.id == row.id, EmailCode.used_at.is_(None))
                           .values(used_at=utcnow()))
     if res.rowcount != 1:
@@ -252,11 +204,14 @@ async def username_for_login(s: AsyncSession, login: str) -> str:
     return login
 
 
-async def _google_claims(id_token: str) -> dict[str, Any]:
+async def _google_claims(id_token: str, nonce: str | None = None) -> dict[str, Any]:
     if not get_settings().google_client_id:
         raise HTTPException(404, "Вход через Google на этом сервере не настроен")
     try:
-        return await verify_id_token(id_token)
+        claims = await verify_id_token(id_token)
+        if nonce is not None and not hmac.compare_digest(nonce.encode(), str(claims.get("nonce", "")).encode()):
+            raise HTTPException(401, "Запрос входа через Google устарел, попробуйте ещё раз")
+        return claims
     except GoogleTokenError as e:
         log.warning("google token rejected: %s", e)
         raise HTTPException(401, "Google не подтвердил вход, попробуйте ещё раз") from e
@@ -268,20 +223,12 @@ async def _check_google_free(s: AsyncSession, claims: dict[str, Any], user: User
         raise HTTPException(409, f"Этот Google-аккаунт уже привязан к пользователю «{other.nd_username}»")
 
 
-def username_from_email(email: str | None) -> str:
-    local = (email or "").split("@", 1)[0].lower()
-    name = re.sub(r"[^\w.\-]", "", local)[:32]
-    return name if len(name) >= 2 else f"user{secrets.randbelow(10000):04d}"
-
-
-async def google_login(s: AsyncSession, id_token: str, code: str | None, username: str | None, *, nonce: str | None = None
+async def google_login(s: AsyncSession, id_token: str, *, nonce: str | None = None
                        ) -> tuple[User, str, str, bool]:
     """Sign-in with Google, optionally provisioning a new Navidrome user."""
     settings = get_settings()
-    claims = await _google_claims(id_token)
-    if nonce is not None and not hmac.compare_digest(nonce.encode(), str(claims.get("nonce", "")).encode()):
-        raise HTTPException(401, "Запрос входа через Google устарел, попробуйте ещё раз")
-    new_public = settings.google_open_signup and not code
+    claims = await _google_claims(id_token, nonce)
+    new_public = settings.google_open_signup
     if new_public:
         # Keep concurrent registrations for the same Google subject from provisioning two users.
         await s.execute(text("BEGIN IMMEDIATE"))
@@ -308,17 +255,11 @@ async def google_login(s: AsyncSession, id_token: str, code: str | None, usernam
         user, token = await _create_account(s, name, password, name)
         user.google_sub, user.google_email = str(claims["sub"]), email
         return user, token, password, True
-    if not code:
-        raise HTTPException(409, "Этот Google-аккаунт ещё не привязан. Введите код приглашения, "
-                                 "а если аккаунт уже есть — войдите паролем и привяжите Google в настройках")
-    password = secrets.token_urlsafe(12)
-    user, token = await register(s, code, (username or "").strip() or username_from_email(claims.get("email")),
-                                 password, google=claims)
-    return user, token, password, True
+    raise HTTPException(409, "Войдите по нику и паролю и привяжите Google в настройках")
 
 
-async def link_google(s: AsyncSession, user: User, id_token: str) -> User:
-    claims = await _google_claims(id_token)
+async def link_google(s: AsyncSession, user: User, id_token: str, *, nonce: str | None = None) -> User:
+    claims = await _google_claims(id_token, nonce)
     await _check_google_free(s, claims, user)
     user.google_sub, user.google_email = str(claims["sub"]), claims.get("email")
     return user

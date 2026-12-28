@@ -15,7 +15,6 @@ from app.api.schemas import (
     LoginIn,
     MeOut,
     ProfileIn,
-    RegisterIn,
 )
 from app.config import get_settings
 from app.db import get_session
@@ -41,7 +40,7 @@ def me_out(user: User) -> MeOut:
 @router.get("/options", response_model=AuthOptionsOut)
 async def options():
     settings = get_settings()
-    return AuthOptionsOut(invites=True, email_signup=mailer.configured(),
+    return AuthOptionsOut(password_signup=settings.cfg.password_signup, email_signup=mailer.configured(),
                           google_client_id=settings.google_client_id or None, music_url=settings.public_music_url,
                           music_local_url=settings.navidrome_local_url,
                           google_open_signup=bool(settings.google_client_id and settings.google_open_signup),
@@ -65,19 +64,30 @@ def _require_google_web(request: Request) -> None:
         raise HTTPException(403, "Вход через Google доступен только с адреса сайта")
 
 
-@router.post("/google/web", response_model=MeOut)
-async def google_web(body: GoogleIn, request: Request, response: Response,
-                     s: AsyncSession = Depends(get_session, scope="function")):
+def _web_nonce(request: Request, response: Response) -> str:
     _require_google_web(request)
     nonce = request.cookies.get(GOOGLE_NONCE_COOKIE)
     if not nonce:
         raise HTTPException(401, "Запрос входа через Google устарел, попробуйте ещё раз")
-    user, token, _, created = await accounts.google_login(s, body.id_token, body.code, body.username, nonce=nonce)
+    response.delete_cookie(GOOGLE_NONCE_COOKIE, path="/", secure=True, httponly=True, samesite="strict")
+    response.headers["Cache-Control"] = "no-store"
+    return nonce
+
+
+@router.post("/google/web/link", response_model=MeOut)
+async def google_web_link(body: GoogleLinkIn, request: Request, response: Response, user: User = Depends(auth.current_user),
+                          s: AsyncSession = Depends(get_session, scope="function")):
+    return me_out(await accounts.link_google(s, user, body.id_token, nonce=_web_nonce(request, response)))
+
+
+@router.post("/google/web", response_model=MeOut)
+async def google_web(body: GoogleIn, request: Request, response: Response,
+                     s: AsyncSession = Depends(get_session, scope="function")):
+    nonce = _web_nonce(request, response)
+    user, token, _, created = await accounts.google_login(s, body.id_token, nonce=nonce)
     if created:
         await guest_profiles.transfer(s, request, response, user)
     auth.set_session_cookie(request, response, token)
-    response.delete_cookie(GOOGLE_NONCE_COOKIE, path="/", secure=True, httponly=True, samesite="strict")
-    response.headers["Cache-Control"] = "no-store"
     return me_out(user)
 
 
@@ -89,12 +99,18 @@ async def login(body: LoginIn, request: Request, response: Response, s: AsyncSes
     return me_out(user)
 
 
-@router.post("/register", response_model=MeOut)
-async def register(body: RegisterIn, request: Request, response: Response,
-                   s: AsyncSession = Depends(get_session, scope="function")):
-    user, token = await accounts.register(s, body.code, body.username, body.password)
+@router.post("/signup", response_model=MeOut)
+async def signup(body: LoginIn, request: Request, response: Response,
+                 s: AsyncSession = Depends(get_session, scope="function")):
+    from app.api.guest import _allow
+
+    if not get_settings().cfg.password_signup:
+        raise HTTPException(403, "Регистрация по нику отключена")
+    await _allow(request, 'signup')
+    user, token = await accounts.signup(s, body.username, body.password)
     await guest_profiles.transfer(s, request, response, user)
     auth.set_session_cookie(request, response, token)
+    response.headers['Cache-Control'] = 'no-store'
     return me_out(user)
 
 
@@ -115,7 +131,7 @@ async def email_register(body: EmailRegisterIn, request: Request, response: Resp
 @router.post("/google", response_model=GoogleLoginOut)
 async def google(body: GoogleIn, request: Request, response: Response,
                  s: AsyncSession = Depends(get_session, scope="function")):
-    user, token, password, created = await accounts.google_login(s, body.id_token, body.code, body.username)
+    user, token, password, created = await accounts.google_login(s, body.id_token)
     if created:
         await guest_profiles.transfer(s, request, response, user)
     auth.set_session_cookie(request, response, token)

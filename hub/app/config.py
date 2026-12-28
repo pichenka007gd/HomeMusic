@@ -145,6 +145,7 @@ class AppConfig(BaseModel):
 
     # the mobile copy's Opus bitrate; a source at or below it is served as it is
     light_kbps: int = Field(default=320, ge=64, le=320)
+    password_signup: bool = False
     sources: SourcesCfg = SourcesCfg()
     hitmoz: HitmozCfg = HitmozCfg()
     hitmos_fm: HitmosFmCfg = HitmosFmCfg()
@@ -187,8 +188,7 @@ class Settings(BaseSettings):
     # empty — no Google sign-in (README, «Вход через Google»)
     google_client_id: str = ""
     google_open_signup: bool = False
-    invite_days: int = 7
-    # Registration by email, without an invite: a code in a letter, sent over SMTP of any mailbox (Gmail with an
+    # Registration by email: a code in a letter, sent over SMTP of any mailbox (Gmail with an
     # app password is free; README, «Регистрация по email»). Empty host — no email registration
     smtp_host: str = ""
     smtp_port: int = 587  # 465 — TLS from the start, otherwise STARTTLS

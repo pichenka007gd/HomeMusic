@@ -31,7 +31,7 @@ from app.models import GuestUsage, Track
 from app.services import svc
 
 router = APIRouter(prefix="/api/guest", tags=["guest"])
-LIMITS = {"home": (15, 240), "search": (20, 120), "play": (90, 360), "download": (5, 40),
+LIMITS = {"signup": (5, 30), "home": (15, 240), "search": (20, 120), "play": (90, 360), "download": (5, 40),
           "profile": (12, 240), "favorite": (25, 180), "event": (80, 500), "wave": (10, 100),
           "catalog": (45, 400), "cover": (150, 1500)}
 GUEST_DAILY_LIMIT = 1000
@@ -76,7 +76,7 @@ def _guest_address(request: Request, cidrs: str) -> IPv4Address | IPv6Address:
 
 async def _allow(request: Request, action: str) -> None:
     settings = get_settings()
-    if not settings.public_guest_enabled:
+    if action != 'signup' and not settings.public_guest_enabled:
         raise HTTPException(404, "Гостевой режим отключён")
     if not settings.hub_secret_key:
         raise HTTPException(503, "Гостевой режим не настроен")
@@ -87,7 +87,8 @@ async def _allow(request: Request, action: str) -> None:
     day_start = minute // MINUTES_PER_DAY * MINUTES_PER_DAY
     per_ip, global_limit = LIMITS[action]
     async with session_scope() as s:
-        for key, bucket, window, limit in ((identity, "daily", day_start, GUEST_DAILY_LIMIT),
+        daily = (identity, 'signup_daily', day_start, 20) if action == 'signup' else (identity, 'daily', day_start, GUEST_DAILY_LIMIT)
+        for key, bucket, window, limit in (daily,
                                            (identity, action, minute, per_ip), ("global", action, minute, global_limit)):
             stmt = insert(GuestUsage).values(profile=key, action=bucket, minute=window, requests=1)
             row = await s.execute(stmt.on_conflict_do_update(
@@ -96,6 +97,8 @@ async def _allow(request: Request, action: str) -> None:
                 where=or_(GuestUsage.minute != window, GuestUsage.requests < limit),
             ))
             if row.rowcount != 1:
+                if bucket == 'signup_daily':
+                    raise HTTPException(429, 'Слишком много попыток регистрации. Попробуйте завтра')
                 if bucket == "daily":
                     retry = (day_start + MINUTES_PER_DAY) * 60 - now
                     raise HTTPException(429, f"Дневной лимит гостя: {GUEST_DAILY_LIMIT} запросов (сброс в 00:00 UTC)",

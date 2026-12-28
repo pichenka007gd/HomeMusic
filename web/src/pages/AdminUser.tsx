@@ -89,7 +89,6 @@ function OverviewTab({ u }: { u: AdminUserDetailOut }) {
       <SectionTitle>Аккаунт</SectionTitle>
       <dl className="mx-4 overflow-hidden rounded-xl bg-surface text-sm">
         <Row k="Роль" v={u.is_admin ? 'Администратор' : 'Пользователь'} />
-        <Row k="Приглашение" v={u.invite_note ?? (u.email ? 'нет, по почте' : '—')} />
         {u.email && <Row k="Почта" v={u.email} />}
         <Row k="Аккаунт в Хабе с" v={fmtDate(u.created_at)} />
         <Row k="Последний раз в Хабе" v={fmtWhen(u.last_seen_at) || '—'} />

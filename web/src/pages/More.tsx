@@ -4,6 +4,7 @@ import type { SoulseekStatusOut } from '../api/types';
 import { STANDALONE } from '../lib/embedded';
 import { profileName, useSession } from '../lib/session';
 import { Icon, type IconName } from '../components/Icon';
+import { GoogleLogin } from '../components/GoogleLogin';
 import { Button, Field, IconButton, PageHeader, Spinner, cx } from '../components/ui';
 import { useAsync } from '../lib/hooks';
 import { notifyPermission, requestNotifyPermission, type NotifyPermission } from '../lib/notify';
@@ -27,6 +28,8 @@ export function MorePage() {
   const { me, updateMe, logout } = useSession();
   const [draft, setDraft] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [linkGoogle, setLinkGoogle] = useState(false);
+  const auth = useAsync((signal) => api.authOptions(signal), [], STANDALONE && !me.google_email);
   const name = profileName(me);
   const [perm, setPerm] = useState<NotifyPermission>(notifyPermission);
   const [canInstall, setCanInstall] = useState(!!deferredInstall);
@@ -98,6 +101,13 @@ export function MorePage() {
           </div>
           {draft === null && <IconButton icon="edit" label="Изменить отображаемый ник" onClick={() => setDraft(me.display_name ?? '')} />}
         </div>
+        {STANDALONE && !me.google_email && auth.data?.google_web_enabled && auth.data.google_client_id && (
+          <div className="mt-4">
+            {linkGoogle ? <><p className="mb-2 text-sm text-muted">Привязать Google к аккаунту {me.username}</p>
+              <GoogleLogin clientId={auth.data.google_client_id} link onLogin={updateMe} /></> :
+              <Button type="button" block onClick={() => setLinkGoogle(true)}>Привязать Google</Button>}
+          </div>
+        )}
         {draft !== null && <form onSubmit={saveName} className="mt-4 space-y-3">
           <Field label="Отображаемый ник">
             <input autoFocus className="input" type="text" value={draft} maxLength={40}
@@ -125,7 +135,7 @@ export function MorePage() {
         <Item icon="upload" to="/upload" title="Загрузить файлы" sub="Свои аудиофайлы с телефона" />
         <Item icon="playlist" to="/playlists" title="Плейлисты" sub="Ваши плейлисты в Navidrome" />
         <Item icon="transfer" to="/import" title="Перенести музыку" sub="Из Яндекс Музыки и Spotify: ♥, плейлисты, альбомы" />
-        {me.is_admin && <Item icon="user" to="/admin" title="Пользователи и приглашения" sub="Расходы на ИИ, песни, коды для новых людей" />}
+        {me.is_admin && <Item icon="user" to="/admin" title="Пользователи" sub="Аккаунты, музыка и расходы на ИИ" />}
         {me.is_admin && <SoulseekSettings />}
         {/* the player is here: in the browser, and the app's own on Android */}
         <Item icon="install" href="/app/latest.apk" title="Приложение для Android" sub="HomeMusic: офлайн, плеер в шторке, тот же аккаунт" />

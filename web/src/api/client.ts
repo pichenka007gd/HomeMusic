@@ -23,8 +23,6 @@ import type {
   ImportItemsOut,
   ImportOut,
   ImportStartIn,
-  InviteIn,
-  InviteOut,
   LibAlbumOut,
   LibTrackOut,
   ListenOut,
@@ -47,7 +45,6 @@ import type {
   NdHomeOut,
   NdLikedOut,
   ProviderSearchOut,
-  RegisterIn,
   AuthOptionsOut,
   EmailCodeOut,
   EmailRegisterIn,
@@ -88,7 +85,7 @@ export const UNAUTHORIZED_EVENT = 'hm:unauthorized';
 export const DAILY_QUOTA_EVENT = 'hm:daily-quota';
 
 function onUnauthorized(path: string) {
-  if (!/^\/api\/auth\/(login|register|email\/|google\/web)/.test(path)) window.dispatchEvent(new Event(UNAUTHORIZED_EVENT));
+  if (!/^\/api\/auth\/(login|signup|email\/|google\/web)/.test(path)) window.dispatchEvent(new Event(UNAUTHORIZED_EVENT));
 }
 
 function detailToMessage(detail: unknown, status: number): string {
@@ -243,7 +240,8 @@ export const api = {
   logout: () => request<OkOut>('POST', '/api/auth/logout'),
   me: (signal?: AbortSignal) => request<MeOut>('GET', '/api/auth/me', { signal }),
   updateProfile: (display_name: string | null) => request<MeOut>('PATCH', '/api/auth/me', { json: { display_name } }),
-  register: (body: RegisterIn) => request<MeOut>('POST', '/api/auth/register', { json: body }),
+  signup: (body: LoginIn) => request<MeOut>('POST', '/api/auth/signup', { json: body }),
+  linkGoogle: (id_token: string) => request<MeOut>('POST', '/api/auth/google/web/link', { json: { id_token } }),
   authOptions: (signal?: AbortSignal) => request<AuthOptionsOut>('GET', '/api/auth/options', { signal }),
   googleNonce: (signal: AbortSignal) => request<{ nonce: string }>('POST', '/api/auth/google/web/nonce', { signal }),
   googleWeb: (id_token: string) => request<MeOut>('POST', '/api/auth/google/web', { json: { id_token } }),
@@ -254,9 +252,6 @@ export const api = {
   // admin
   adminUsers: (signal?: AbortSignal) => request<AdminUsersOut>('GET', '/api/admin/users', { signal }),
   adminUser: (id: number, signal?: AbortSignal) => request<AdminUserDetailOut>('GET', `/api/admin/users/${id}`, { signal }),
-  invites: (signal?: AbortSignal) => request<InviteOut[]>('GET', '/api/admin/invites', { signal }),
-  createInvite: (body: InviteIn) => request<InviteOut>('POST', '/api/admin/invites', { json: body }),
-  deleteInvite: (id: number) => request<OkOut>('DELETE', `/api/admin/invites/${id}`),
 
   soulseekStatus: (search = false, signal?: AbortSignal) =>
     request<SoulseekStatusOut>('GET', withQuery('/api/system/soulseek', { search: search ? 'true' : undefined }), { signal }),

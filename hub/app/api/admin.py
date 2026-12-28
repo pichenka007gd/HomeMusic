@@ -1,4 +1,4 @@
-"""Admin: users with their AI spending and library numbers, invite codes."""
+"""Admin: users with their AI spending and library numbers."""
 
 from __future__ import annotations
 
@@ -9,10 +9,9 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import case, delete, func, select
+from sqlalchemy import case, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app import accounts
 from app.api.schemas import (
     AdminDownloadOut,
     AdminUserDetailOut,
@@ -20,13 +19,11 @@ from app.api.schemas import (
     AdminUsersOut,
     AiMonthOut,
     AiUsageOut,
-    InviteIn,
-    InviteOut,
 )
 from app.auth import admin_user, user_navidrome
 from app.db import get_session
 from app.library.navidrome import NavidromeAdmin
-from app.models import AiUsage, DownloadItem, Invite, Track, Upload, User, utcnow
+from app.models import AiUsage, DownloadItem, Track, Upload, User, utcnow
 
 log = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/admin", tags=["admin"])
@@ -103,9 +100,6 @@ async def _stats(s: AsyncSession, user_ids: list[int]) -> dict[int, dict[str, An
                            .where(Upload.user_id.in_(user_ids), Upload.status == "imported").group_by(Upload.user_id))
     for uid, n in rows:
         out[uid]["uploads"] = n
-    rows = await s.execute(select(Invite.used_by, Invite.note).where(Invite.used_by.in_(user_ids)))
-    for uid, note in rows:
-        out[uid]["invite_note"] = note or None
     return out
 
 
@@ -164,36 +158,3 @@ async def user_detail(user_id: int, _: User = Depends(admin_user), s: AsyncSessi
                                           created_at=d.created_at))
     return AdminUserDetailOut(**_user_out(user, stats, nd, counts), ai_months=months, ai_recent=recent,
                               recent_downloads=downloads)
-
-
-async def _invite_out(s: AsyncSession, inv: Invite) -> InviteOut:
-    used_by = (await s.get(User, inv.used_by)).nd_username if inv.used_by else None
-    return InviteOut(id=inv.id, code=accounts.format_code(inv.code), note=inv.note, status=accounts.invite_status(inv),
-                     created_at=inv.created_at, expires_at=inv.expires_at, used_at=inv.used_at, used_by=used_by)
-
-
-@router.get("/invites", response_model=list[InviteOut])
-async def invites(_: User = Depends(admin_user), s: AsyncSession = Depends(get_session, scope="function")):
-    # used and expired codes stay in the list for a month, then only the user list remembers the invite
-    since = utcnow() - timedelta(days=30)
-    rows = (await s.execute(select(Invite).where((Invite.used_at.is_(None) & (Invite.expires_at >= since))
-                                                 | (Invite.used_at >= since))
-                            .order_by(Invite.id.desc()))).scalars()
-    return [await _invite_out(s, inv) for inv in rows]
-
-
-@router.post("/invites", response_model=InviteOut)
-async def create_invite(body: InviteIn, admin: User = Depends(admin_user),
-                        s: AsyncSession = Depends(get_session, scope="function")):
-    return await _invite_out(s, await accounts.create_invite(s, admin, body.note, body.days))
-
-
-@router.delete("/invites/{invite_id}")
-async def delete_invite(invite_id: int, _: User = Depends(admin_user), s: AsyncSession = Depends(get_session, scope="function")):
-    inv = await s.get(Invite, invite_id)
-    if inv is None:
-        raise HTTPException(404, "Нет такого приглашения")
-    if inv.used_at is not None:
-        raise HTTPException(409, "Приглашение уже использовано")
-    await s.execute(delete(Invite).where(Invite.id == invite_id))
-    return {"ok": True}

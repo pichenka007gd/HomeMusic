@@ -1,6 +1,7 @@
 # HomeMusic Hub settings that are not secrets. Copy to config.yaml (mounted read-only into the hub container).
 
 light_kbps: 320  # Opus from lossless masters only; preserve lossy files
+password_signup: false  # Allow public registration with a nickname and password, without an invitation
 
 sources:
   # Order of providers for downloads and listening. "ru" is used when artist/title contains Cyrillic, the user asked

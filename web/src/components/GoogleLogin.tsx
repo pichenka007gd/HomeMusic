@@ -6,7 +6,7 @@ import { Notice } from './ui';
 interface GoogleIdentity {
   initialize(options: { client_id: string; nonce: string; callback: (result: { credential: string }) => void }): void;
   renderButton(element: HTMLElement, options: {
-    theme: 'outline_dark'; shape: 'pill'; size: 'large'; text: 'continue_with'; width: string; locale: string;
+    theme: 'outline_dark'; shape: 'pill'; size: 'large'; text: 'continue_with'; type: 'icon' | 'standard'; width?: string; locale: string;
   }): void;
 }
 
@@ -30,7 +30,9 @@ function loadIdentity(): Promise<GoogleIdentity> {
   });
 }
 
-export function GoogleLogin({ clientId, onLogin }: { clientId: string; onLogin: (me: MeOut) => void }) {
+export function GoogleLogin({ clientId, onLogin, compact = false, link = false }: {
+  clientId: string; onLogin: (me: MeOut) => void; compact?: boolean; link?: boolean;
+}) {
   const target = useRef<HTMLDivElement>(null);
   const [error, setError] = useState<string>();
   const [generation, retry] = useState(0);
@@ -42,29 +44,29 @@ export function GoogleLogin({ clientId, onLogin }: { clientId: string; onLogin: 
       if (!element || ctl.signal.aborted) return;
       sdk.initialize({ client_id: clientId, nonce, callback: ({ credential }) => {
         if (ctl.signal.aborted) return;
-        void api.googleWeb(credential).then(onLogin, (err) => setError(errorMessage(err)));
+        void (link ? api.linkGoogle(credential) : api.googleWeb(credential)).then(onLogin, (err) => setError(errorMessage(err)));
       } });
       element.replaceChildren();
       sdk.renderButton(element, {
         theme: 'outline_dark', shape: 'pill', size: 'large', text: 'continue_with',
-        width: String(Math.min(element.clientWidth, 400)), locale: 'ru',
+        type: compact ? 'icon' : 'standard', width: compact ? undefined : String(Math.min(element.clientWidth, 400)), locale: 'ru',
       });
     }).catch((err) => {
       if (!ctl.signal.aborted) setError(errorMessage(err));
     });
     return () => ctl.abort();
-  }, [clientId, generation, onLogin]);
+  }, [clientId, generation, onLogin, compact, link]);
 
   return (
-    <div className="mt-6 flex flex-col items-center gap-2">
+    <div className={compact ? 'flex min-h-11 w-12 shrink-0 items-center justify-center' : 'flex w-full flex-col items-center gap-2'}>
       {/* The cross-origin Google frame uses a light canvas even when its button is dark. */}
-      <div ref={target} className="flex w-full justify-center" style={{ colorScheme: 'light' }} />
+      <div ref={target} className={error ? 'hidden' : 'flex w-full justify-center'} style={{ colorScheme: 'light' }} />
       {error && <>
-        <Notice kind="error">{error}</Notice>
-        <button type="button" className="min-h-11 text-sm font-semibold text-accent" onClick={() => {
+        {!compact && <Notice kind="error">{error}</Notice>}
+        <button type="button" title={error} aria-label={`${error}. Повторить вход через Google`} className="min-h-11 text-sm font-semibold text-accent" onClick={() => {
           setError(undefined);
           retry((value) => value + 1);
-        }}>Повторить вход через Google</button>
+        }}>{compact ? 'Google' : 'Повторить вход через Google'}</button>
       </>}
     </div>
   );

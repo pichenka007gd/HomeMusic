@@ -7,20 +7,28 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class HomeLoginTest {
+    @Test fun createAccountOpensNicknameAndPasswordsDirectly() {
+        val options = HubAuthOptions().apply {
+            passwordSignup = true
+            emailSignup = true
+            googleOpenSignup = true
+            googleClientId = "client"
+        }
+        assertEquals(HomeLogin.Step.PASSWORD_SIGNUP, HomeLogin.signupStep(options))
+        options.googleClientId = null
+        assertEquals(HomeLogin.Step.PASSWORD_SIGNUP, HomeLogin.signupStep(options))
+    }
+
     @Test fun registrationUsesOnlyAvailableMethods() {
         val opts = HubAuthOptions()
-        assertNull(HomeLogin.signupStep(null, true))
-        assertNull(HomeLogin.signupStep(opts, true))
+        assertNull(HomeLogin.signupStep(null))
+        assertNull(HomeLogin.signupStep(opts))
         opts.emailSignup = true
-        assertEquals(HomeLogin.Step.EMAIL, HomeLogin.signupStep(opts, false))
-        opts.invites = true
-        assertEquals(HomeLogin.Step.SIGNUP, HomeLogin.signupStep(opts, false))
+        assertEquals(HomeLogin.Step.EMAIL, HomeLogin.signupStep(opts))
         opts.emailSignup = false
         opts.googleClientId = "client"
-        assertEquals(HomeLogin.Step.REGISTER, HomeLogin.signupStep(opts, true))
         opts.googleOpenSignup = true
-        assertEquals(HomeLogin.Step.SIGNUP, HomeLogin.signupStep(opts, true))
-        assertEquals(HomeLogin.Step.REGISTER, HomeLogin.signupStep(opts, false))
+        assertNull(HomeLogin.signupStep(opts))
     }
 
     @Test fun publicLoginDoesNotDependOnLanPermission() {
@@ -57,11 +65,4 @@ class HomeLoginTest {
         assertFalse(HomeLogin.sameServer("", ""))
     }
 
-    @Test
-    fun usernameFromEmail() {
-        assertEquals("listener.k", HomeLogin.usernameFromEmail("Listener.K@example.com"))
-        assertEquals("test_user-1", HomeLogin.usernameFromEmail("test_user-1@example.com"))
-        assertEquals("ab", HomeLogin.usernameFromEmail("a+b@x.y"))
-        assertEquals("", HomeLogin.usernameFromEmail(null))
-    }
 }

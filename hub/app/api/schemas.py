@@ -32,7 +32,7 @@ class MeOut(BaseModel):
     display_name: str | None = None
     is_admin: bool
     public_music_url: str = ""
-    public_hub_url: str = ""  # for links that leave the Hub (an invite: where to get the app)
+    public_hub_url: str = ""
     google_email: str | None = None  # the linked Google account (sign-in with Google in the app)
     email: str | None = None  # the email the account registered with (sign-in by it, too)
 
@@ -49,10 +49,7 @@ class ProfileIn(BaseModel):
 
 
 class AuthOptionsOut(BaseModel):
-    """What the sign-in screen offers: registration by invite code, by email (a code in a letter, no invite),
-    Google (with the Web client id for the app)."""
-
-    invites: bool = True
+    password_signup: bool = False
     email_signup: bool = False
     google_client_id: str | None = None
     google_open_signup: bool = False
@@ -62,12 +59,6 @@ class AuthOptionsOut(BaseModel):
     music_url: str = ""
     # the LAN address of the same Navidrome: the phone streams from it at home instead of round-tripping the internet
     music_local_url: str = ""
-
-
-class RegisterIn(BaseModel):
-    code: str
-    username: str
-    password: str
 
 
 class EmailCodeIn(BaseModel):
@@ -87,9 +78,6 @@ class EmailRegisterIn(BaseModel):
 
 class GoogleIn(BaseModel):
     id_token: str = Field(max_length=8192)
-    # for a Google account that is not linked yet: register it with an invite code
-    code: str | None = None
-    username: str | None = None
 
 
 class GoogleLoginOut(MeOut):
@@ -104,22 +92,6 @@ class GoogleLinkIn(BaseModel):
 
 # --- admin -------------------------------------------------------------------------------
 
-class InviteIn(BaseModel):
-    note: str = Field("", max_length=128)
-    days: int | None = Field(None, ge=1, le=90)  # default INVITE_DAYS
-
-
-class InviteOut(BaseModel):
-    id: int
-    code: str  # formatted «ABCD-EFGH»
-    note: str
-    status: Literal["active", "used", "expired"]
-    created_at: datetime
-    expires_at: datetime
-    used_at: datetime | None = None
-    used_by: str | None = None  # username
-
-
 class AdminUserOut(BaseModel):
     """A Navidrome user with what the Hub knows about them. `id` is null for users who never opened the Hub."""
 
@@ -133,7 +105,6 @@ class AdminUserOut(BaseModel):
     player_seen_at: datetime | None = None  # Navidrome's lastAccessAt (the player, any client)
     google_email: str | None = None
     email: str | None = None  # registered by email
-    invite_note: str | None = None
     ai_cost_usd: float = 0
     ai_cost_30d_usd: float = 0
     ai_requests: int = 0

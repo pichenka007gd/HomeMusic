@@ -1,4 +1,4 @@
-"""Invites, registration, sign-in with Google and the admin's user list, against a fake Navidrome."""
+"""Password registration, sign-in with Google and the admin's user list, against a fake Navidrome."""
 
 from __future__ import annotations
 
@@ -112,12 +112,6 @@ async def env(hub_env, monkeypatch):
 
             async with app_client(app) as admin:
                 yield {"admin": admin, "client": client, "nd": nd, "mock": mock}
-
-
-async def make_invite(admin: httpx.AsyncClient, note: str = "Анна") -> dict:
-    r = await admin.post("/api/admin/invites", json={"note": note})
-    assert r.status_code == 200, r.text
-    return r.json()
 
 
 async def test_parallel_logins_share_one_account_and_keep_navidrome_spelling(env):
@@ -294,7 +288,7 @@ async def test_search_history_requires_authentication(env, method):
 async def test_options_tell_about_google(env, monkeypatch):
     async with env["client"]() as c:
         r = await c.get("/api/auth/options")
-        assert r.json() == {"invites": True, "email_signup": False, "google_client_id": CLIENT_ID,
+        assert r.json() == {"password_signup": False, "email_signup": False, "google_client_id": CLIENT_ID,
                             "google_web_enabled": False, "google_open_signup": False, "guest_enabled": False,
                             "music_url": "https://music.test:8444", "music_local_url": ""}
         from app import config
@@ -306,71 +300,51 @@ async def test_options_tell_about_google(env, monkeypatch):
         assert r.status_code == 404
 
 
-async def test_register_with_invite(env):
-    inv = await make_invite(env["admin"])
-    assert inv["status"] == "active" and len(inv["code"]) == 9 and inv["code"][4] == "-"
-    async with env["client"]() as c:
-        # typed by hand: lower case, spaces, no dash
-        r = await c.post("/api/auth/register",
-                         json={"code": f" {inv['code'].replace('-', ' ').lower()} ", "username": "anna", "password": "secret1"})
-        assert r.status_code == 200, r.text
-        assert r.json()["username"] == "anna" and not r.json()["is_admin"]
-        assert (await c.get("/api/auth/me")).json()["username"] == "anna"
-        # the Navidrome user carries the invite's note as its name
-        assert env["nd"]["users"]["anna"] == {"password": "secret1", "isAdmin": False, "name": "Анна"}
-        # the code is spent
-        r = await c.post("/api/auth/register", json={"code": inv["code"], "username": "anna2", "password": "secret1"})
-        assert r.status_code == 400
-        # a regular user is not an admin
-        assert (await c.get("/api/admin/invites")).status_code == 403
-        assert (await c.get("/api/admin/users")).status_code == 403
-    listed = (await env["admin"].get("/api/admin/invites")).json()
-    assert listed[0]["status"] == "used" and listed[0]["used_by"] == "anna"
-    assert (await env["admin"].delete(f"/api/admin/invites/{inv['id']}")).status_code == 409
+async def test_password_signup_then_optional_google_link(env):
+    from app.config import get_settings
+
+    settings = get_settings()
+    settings.public_hub_url = origin = 'https://hub.test'
+    creds = {'username': 'listener', 'password': 'password-1'}
+    async with env['client'](origin) as c:
+        assert (await c.post('/api/auth/signup', json=creds)).status_code == 403
+        settings.cfg.password_signup = True
+        assert (await c.get('/api/auth/options')).json()['password_signup']
+        for change in ({'username': 'a b'}, {'password': '123'}):
+            assert (await c.post('/api/auth/signup', json={**creds, **change})).status_code == 400
+        created = await c.post('/api/auth/signup', json=creds)
+        assert created.status_code == 200, created.text
+        me = created.json()
+        assert me['username'] == 'listener' and not me['is_admin'] and me['google_email'] is None
+        assert (await c.get('/api/auth/me')).json()['id'] == me['id']
+        assert (await c.post('/api/auth/signup', json={**creds, 'username':'LISTENER'})).status_code == 409
+        headers = {'Origin': origin}
+        nonce = (await c.post('/api/auth/google/web/nonce', headers=headers)).json()['nonce']
+        endpoint = '/api/auth/google/web/link'
+        assert (await c.post(endpoint, headers=headers, json={'id_token':google_token(nonce='invalid')})).status_code == 401
+        linked = await c.post(endpoint, headers=headers, json={'id_token':google_token(nonce=nonce)})
+        assert linked.json()['google_email'] and linked.json()['id'] == me['id']
+    async with env['client']() as c:
+        assert (await c.post('/api/auth/login', json=creds)).json()['id'] == me['id']
+        assert (await c.post('/api/auth/google', json={'id_token':google_token()})).json()['id'] == me['id']
 
 
-async def test_register_rejects_bad_input_and_keeps_the_code(env):
-    inv = await make_invite(env["admin"])
-    async with env["client"]() as c:
-        for body, status in [
-            ({"code": "WRONG-CODE", "username": "anna", "password": "secret1"}, 400),
-            ({"code": inv["code"], "username": "ан на", "password": "secret1"}, 400),
-            ({"code": inv["code"], "username": "anna", "password": "123"}, 400),
-            ({"code": inv["code"], "username": "BORIS", "password": "secret1"}, 409),  # taken in Navidrome
-            ({"code": inv["code"], "username": "Admin", "password": "secret1"}, 409),  # taken in the Hub
-        ]:
-            r = await c.post("/api/auth/register", json=body)
-            assert r.status_code == status, (body, r.text)
-        # nothing above spent the code; Cyrillic names are fine
-        r = await c.post("/api/auth/register", json={"code": inv["code"], "username": "Вера", "password": "secret1"})
-        assert r.status_code == 200, r.text
+async def test_invite_routes_removed(env):
+    admin = env['admin']
+    for path in ('/api/auth/register', '/api/admin/invites'):
+        assert (await admin.post(path, json={})).status_code in (404, 405)
+    assert (await admin.get('/api/admin/invites')).status_code == 404
 
 
-async def test_expired_and_deleted_invites(env):
-    from sqlalchemy import update
+async def test_signup_validation_and_throttle(env):
+    from app.config import get_settings
 
-    from app.db import session_scope
-    from app.models import Invite, utcnow
-
-    old = await make_invite(env["admin"], "старое")
-    gone = await make_invite(env["admin"], "отозванное")
-    async with session_scope() as s:
-        await s.execute(update(Invite).where(Invite.id == old["id"]).values(expires_at=utcnow() - timedelta(hours=1)))
-    assert (await env["admin"].delete(f"/api/admin/invites/{gone['id']}")).json() == {"ok": True}
-    statuses = {i["note"]: i["status"] for i in (await env["admin"].get("/api/admin/invites")).json()}
-    assert statuses == {"старое": "expired"}
-    async with env["client"]() as c:
-        for inv in (old, gone):
-            r = await c.post("/api/auth/register", json={"code": inv["code"], "username": "anna", "password": "secret1"})
-            assert r.status_code == 400
-
-
-async def test_guessing_codes_is_limited(env):
-    async with env["client"]() as c:
-        for _ in range(30):
-            await c.post("/api/auth/register", json={"code": "AAAA-AAAA", "username": "x1", "password": "secret1"})
-        r = await c.post("/api/auth/register", json={"code": "AAAA-AAAA", "username": "x1", "password": "secret1"})
-        assert r.status_code == 429
+    get_settings().cfg.password_signup = True
+    async with env['client']() as c:
+        for username, status in [('ан на', 400), ('BORIS', 409), ('Admin', 409), ('Вера', 200), ('Вера', 409), ('new', 429)]:
+            r = await c.post('/api/auth/signup', json={'username': username, 'password': 'secret1'})
+            assert r.status_code == status, r.text
+        assert (await c.get('/api/admin/users')).status_code == 403
 
 
 @pytest.fixture
@@ -438,7 +412,7 @@ async def test_register_by_email(env, letters):
         r = await c.post("/api/auth/login", json={"username": "anna.k@mail.test", "password": "wrong1"})
         assert r.status_code == 401
     users = {u["username"]: u for u in (await env["admin"].get("/api/admin/users")).json()["users"]}
-    assert users["anna"]["email"] == "anna.k@mail.test" and users["anna"]["invite_note"] is None
+    assert users["anna"]["email"] == "anna.k@mail.test"
 
 
 async def test_email_registration_keeps_the_code_on_bad_input(env, letters):
@@ -545,26 +519,13 @@ async def test_old_email_codes_are_purged(env, letters):
         assert (await s.execute(select(func.count(EmailCode.id)))).scalar_one() == 1
 
 
-async def test_google_sign_in_registers_with_invite_then_signs_in(env):
-    async with env["client"]() as c:
-        r = await c.post("/api/auth/google", json={"id_token": google_token()})
-        assert r.status_code == 409, r.text  # not linked, no code
-        inv = await make_invite(env["admin"])
-        r = await c.post("/api/auth/google", json={"id_token": google_token(), "code": inv["code"]})
-        assert r.status_code == 200, r.text
-        out = r.json()
-        # the name comes from the email when the app sends none; the password works for the player
-        assert out["username"] == "anna.k" and out["google_email"] == "anna.k@gmail.com"
-        assert env["nd"]["users"]["anna.k"]["password"] == out["password"]
-    async with env["client"]() as c:  # another phone: the same account, no code needed
-        r = await c.post("/api/auth/google", json={"id_token": google_token()})
-        assert r.status_code == 200, r.text
-        assert r.json()["username"] == "anna.k" and r.json()["password"] == out["password"]
-        assert (await c.get("/api/auth/me")).json()["username"] == "anna.k"
+async def test_unlinked_google_when_closed(env):
+    async with env['client']() as c:
+        r = await c.post('/api/auth/google', json={'id_token': google_token()})
+        assert r.status_code == 409 and len(env['nd']['users']) == 2
 
 
 async def test_google_tokens_are_checked(env):
-    inv = await make_invite(env["admin"])
     other = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     good = google_token()
     head, body, _ = good.split(".")
@@ -572,10 +533,9 @@ async def test_google_tokens_are_checked(env):
     async with env["client"]() as c:
         for token in [forged, google_token(aud="someone-else"), google_token(exp=int(time.time()) - 3600),
                       google_token(iss="evil.example"), google_token(email_verified=False), "not-a-token"]:
-            r = await c.post("/api/auth/google", json={"id_token": token, "code": inv["code"]})
+            r = await c.post("/api/auth/google", json={"id_token": token})
             assert r.status_code == 401, (token, r.text)
-    statuses = {i["id"]: i["status"] for i in (await env["admin"].get("/api/admin/invites")).json()}
-    assert statuses[inv["id"]] == "active"
+    assert len(env["nd"]["users"]) == 2
 
 
 async def test_android_google_signup_without_invite(env):
@@ -668,9 +628,10 @@ async def test_link_google_to_a_password_account(env):
         assert r.status_code == 200 and r.json()["username"] == "admin" and r.json()["password"] == "adminpw"
         assert r.json()["is_admin"]
     # the same Google account can't go to a second user
-    inv = await make_invite(admin)
+    from app.config import get_settings
+    get_settings().cfg.password_signup = True
     async with env["client"]() as c:
-        r = await c.post("/api/auth/register", json={"code": inv["code"], "username": "anna", "password": "secret1"})
+        r = await c.post("/api/auth/signup", json={"username": "anna", "password": "secret1"})
         assert r.status_code == 200
         r = await c.post("/api/auth/google/link", json={"id_token": google_token(sub="g-admin")})
         assert r.status_code == 409
@@ -691,9 +652,10 @@ async def test_admin_user_list_with_spending_and_songs(env):
     from app.db import session_scope
     from app.models import AiUsage, DownloadBatch, DownloadItem, Track, User, utcnow
 
-    inv = await make_invite(env["admin"], "Анна")
+    from app.config import get_settings
+    get_settings().cfg.password_signup = True
     async with env["client"]() as c:
-        await c.post("/api/auth/register", json={"code": inv["code"], "username": "anna", "password": "secret1"})
+        await c.post("/api/auth/signup", json={"username": "anna", "password": "secret1"})
     async with session_scope() as s:
         from sqlalchemy import select
 
@@ -722,7 +684,7 @@ async def test_admin_user_list_with_spending_and_songs(env):
     assert m["ai_requests"] == 3 and m["ai_cost_usd"] == pytest.approx(0.5035)
     assert m["ai_cost_30d_usd"] == pytest.approx(0.0035)
     assert (m["downloads_done"], m["downloads_failed"], m["downloads_active"], m["tracks_added"]) == (2, 1, 1, 1)
-    assert m["invite_note"] == "Анна" and m["name"] == "Анна" and m["in_hub"]
+    assert m["name"] == "anna" and m["in_hub"]
     assert m["starred_songs"] == 0 and m["playlists"] == 1 and m["last_seen_at"]
     assert by["admin"]["starred_songs"] == 2 and by["admin"]["is_admin"]
     # boris never opened the Hub: Navidrome's data only
